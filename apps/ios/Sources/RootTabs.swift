@@ -66,6 +66,14 @@ struct RootTabs: View {
     @AppStorage("gateway.manual.enabled") private var manualGatewayEnabled: Bool = false
     @AppStorage("gateway.manual.host") private var manualGatewayHost: String = ""
     @AppStorage("onboarding.quickSetupDismissed") private var quickSetupDismissed: Bool = false
+    private enum PhoneTab {
+        case home, chat, more
+    }
+
+    private let usesPhoneTabs = UIDevice.current.userInterfaceIdiom == .phone
+    @State private var phoneTab: PhoneTab = .chat
+    @State private var morePage: SidebarDestination?
+    @State private var showsAllSessions = false
     @State private var selectedSidebarDestination: SidebarDestination = Self.initialSidebarDestination
     @State private var endPullHandoff = ChatEndPullHandoff()
     @State private var sidebarModel = RootSidebarModel()
@@ -107,7 +115,17 @@ struct RootTabs: View {
         _sidebarPresentation = State(initialValue: RootSidebarPresentation(isPresented: resolvedVisibility ?? false))
         _initialSidebarVisibilityOverride = State(initialValue: resolvedVisibility)
         _splitSidebarVisibility = State(initialValue: resolvedVisibility)
-        if let path = Self.initialSidebarDestination.settingsSheetPath {
+        let destination = Self.initialSidebarDestination
+        if destination == .sessions {
+            _phoneTab = State(initialValue: .home)
+            _showsAllSessions = State(initialValue: true)
+        } else if destination != .chat, destination.settingsSheetPath == nil {
+            _phoneTab = State(initialValue: .more)
+            _morePage = State(initialValue: destination)
+        } else if resolvedVisibility == true {
+            _phoneTab = State(initialValue: .home)
+        }
+        if let path = destination.settingsSheetPath {
             _selectedSidebarDestination = State(initialValue: .chat)
             _settingsSheetPath = State(initialValue: path)
             _presentedSheet = State(initialValue: .settings)
@@ -211,10 +229,10 @@ struct RootTabs: View {
     private var uiTestReadinessMarker: some View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--openclaw-ui-test-readiness") {
-            let destination: SidebarDestination = if self.showsSettingsSheet {
+            let destination: SidebarDestination? = if self.showsSettingsSheet {
                 self.settingsSheetPath.last == .gateway ? .gateway : .settings
             } else {
-                self.selectedSidebarDestination
+                self.activeDestination
             }
             Color.clear
                 .frame(width: 1, height: 1)
@@ -223,7 +241,7 @@ struct RootTabs: View {
                 .accessibilityIdentifier("RootTabs.Ready")
                 .accessibilityLabel(Text(verbatim: "OpenClaw test readiness"))
                 .accessibilityValue(
-                    "\(self.scenePhase == .active ? "ready" : "inactive"):\(destination.rawValue)")
+                    "\(self.scenePhase == .active ? "ready" : "inactive"):\(destination?.rawValue ?? "more")")
         }
         #endif
     }
@@ -236,6 +254,51 @@ struct RootTabs: View {
         }
     }
 
+    private var activeDestination: SidebarDestination? {
+        guard self.usesPhoneTabs else { return self.selectedSidebarDestination }
+        switch self.phoneTab {
+        case .home: return .sessions
+        case .chat: return .chat
+        case .more: return self.morePage
+        }
+    }
+
+    private var phoneTabs: some View {
+        TabView(selection: self.$phoneTab) {
+            Tab("Home", systemImage: "house", value: PhoneTab.home) {
+                AgentHomeView(
+                    showsAllSessions: self.$showsAllSessions,
+                    model: self.sidebarModel,
+                    selectDestination: self.selectSidebarDestination,
+                    openSearch: { self.setSearchPresented(true) },
+                    openApprovals: { self.selectSettingsRoute(.approvals) })
+                    .id(self.appModel.operatorAuthorityGeneration)
+            }
+            .badge(self.homeNeedsAttention ? Text(verbatim: "!") : nil)
+            Tab(value: PhoneTab.chat) {
+                NavigationStack {
+                    self.detail(.chat)
+                        .chatEndPullHandoffLift()
+                }
+                .environment(self.endPullHandoff)
+            } label: {
+                ActiveAgentTabLabel()
+            }
+            Tab("More", systemImage: "ellipsis", value: PhoneTab.more) {
+                NavigationStack {
+                    RootSidebarPagesEditor(
+                        onSelect: self.selectSidebarDestination,
+                        presentedAsSheet: false,
+                        isMoreTab: true)
+                        .navigationDestination(item: self.$morePage) { page in
+                            self.detail(page)
+                        }
+                }
+            }
+        }
+        .tabViewStyle(.tabBarOnly)
+    }
+
     private var sidebarSplitContent: some View {
         GeometryReader { proxy in
             let layoutMode = self.sidebarLayoutMode(containerSize: proxy.size)
@@ -243,57 +306,63 @@ struct RootTabs: View {
             let sidebarWidth = Self.sidebarWidth(
                 containerWidth: proxy.size.width,
                 isDrawerLayout: isDrawerLayout)
-            RootSidebarShell(
-                sidebarWidth: sidebarWidth,
-                isDrawerLayout: isDrawerLayout,
-                presentation: self.sidebarPresentation,
-                openingRegion: self.sidebarOpeningRegion,
-                reduceMotion: self.reduceMotion,
-                animation: self.sidebarAnimation,
-                onShow: self.showSidebar,
-                onHide: self.hideSidebar,
-                sidebar: self.sidebarColumn(drawerSafeAreaInsets: isDrawerLayout ? proxy.safeAreaInsets : nil),
-                detail: self.sidebarDetailNavigationShell
-                    .padding(
-                        .trailing,
-                        isDrawerLayout && self.selectedSidebarDestination == .chat
-                            ? -proxy.safeAreaInsets.trailing : 0)
-                    .environment(\.openClawChatStatusBarInset, isDrawerLayout ? proxy.safeAreaInsets.top : 0)
-                    .modifier(RootSidebarObscuredEnvironment(
+            Group {
+                if self.usesPhoneTabs {
+                    self.phoneTabs
+                } else {
+                    RootSidebarShell(
+                        sidebarWidth: sidebarWidth,
+                        isDrawerLayout: isDrawerLayout,
                         presentation: self.sidebarPresentation,
-                        isDrawerLayout: isDrawerLayout)),
-                contentSafeAreaInsets: proxy.safeAreaInsets)
-                .onChange(of: layoutMode, initial: true) { _, mode in
-                    self.updateSidebarLayout(mode)
+                        openingRegion: self.sidebarOpeningRegion,
+                        reduceMotion: self.reduceMotion,
+                        animation: self.sidebarAnimation,
+                        onShow: self.showSidebar,
+                        onHide: self.hideSidebar,
+                        sidebar: self.sidebarColumn(drawerSafeAreaInsets: isDrawerLayout ? proxy.safeAreaInsets : nil),
+                        detail: self.sidebarDetailNavigationShell
+                            .padding(
+                                .trailing,
+                                isDrawerLayout && self.selectedSidebarDestination == .chat
+                                    ? -proxy.safeAreaInsets.trailing : 0)
+                            .environment(\.openClawChatStatusBarInset, isDrawerLayout ? proxy.safeAreaInsets.top : 0)
+                            .modifier(RootSidebarObscuredEnvironment(
+                                presentation: self.sidebarPresentation,
+                                isDrawerLayout: isDrawerLayout)),
+                        contentSafeAreaInsets: proxy.safeAreaInsets)
+                        .onChange(of: layoutMode, initial: true) { _, mode in
+                            self.updateSidebarLayout(mode)
+                        }
                 }
-                // Single refresh owner: Gateway or agent changes, scene activation,
-                // and the periodic attention refresh all land here.
-                .task(id: self.sidebarRefreshID) {
-                    guard self.scenePhase == .active else { return }
-                    repeat {
-                        await self.sidebarModel.refresh(appModel: self.appModel)
-                        await self.appModel.refreshPendingApprovalInbox()
-                        guard !Task.isCancelled else { return }
-                        try? await Task.sleep(for: .seconds(600))
-                    } while !Task.isCancelled
-                }
-                .task(id: "\(self.sidebarRefreshID):events") {
-                    guard self.scenePhase == .active else { return }
-                    await self.sidebarModel.observeSessionEvents(appModel: self.appModel)
-                }
-                .background {
-                    self.sessionObserverVisibilityTask
-                        // Observation-only content must not cover native accessibility hit targets.
-                            .frame(width: 0, height: 0)
-                }
-                .fullScreenCover(isPresented: self.$isSearchPresented, onDismiss: self.openPendingSearchTarget) {
-                    // Search replaces the sidebar while it is open, bottom bar included. A cover owns its
-                    // keyboard inset, which the drawer layers do not pass down.
-                    RootSearchScreen(
-                        sidebarModel: self.sidebarModel,
-                        open: self.openSearchResult,
-                        close: { self.setSearchPresented(false) })
-                }
+            }
+            // Single refresh owner: Gateway or agent changes, scene activation,
+            // and the periodic attention refresh all land here.
+            .task(id: self.sidebarRefreshID) {
+                guard self.scenePhase == .active else { return }
+                repeat {
+                    await self.sidebarModel.refresh(appModel: self.appModel)
+                    await self.appModel.refreshPendingApprovalInbox()
+                    guard !Task.isCancelled else { return }
+                    try? await Task.sleep(for: .seconds(600))
+                } while !Task.isCancelled
+            }
+            .task(id: "\(self.sidebarRefreshID):events") {
+                guard self.scenePhase == .active else { return }
+                await self.sidebarModel.observeSessionEvents(appModel: self.appModel)
+            }
+            .background {
+                self.sessionObserverVisibilityTask
+                    // Observation-only content must not cover native accessibility hit targets.
+                        .frame(width: 0, height: 0)
+            }
+            .fullScreenCover(isPresented: self.$isSearchPresented, onDismiss: self.openPendingSearchTarget) {
+                // Search replaces the sidebar while it is open, bottom bar included. A cover owns its
+                // keyboard inset, which the drawer layers do not pass down.
+                RootSearchScreen(
+                    sidebarModel: self.sidebarModel,
+                    open: self.openSearchResult,
+                    close: { self.setSearchPresented(false) })
+            }
         }
     }
 
@@ -304,7 +373,7 @@ struct RootTabs: View {
             let identity = SessionObserverTaskIdentity(
                 sidebarRefreshID: sidebarRefreshID,
                 isSceneActive: isSceneActive,
-                isSidebarVisible: isSidebarVisible)
+                isSidebarVisible: self.usesPhoneTabs ? self.phoneTab == .home : isSidebarVisible)
             Color.clear
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -326,7 +395,7 @@ struct RootTabs: View {
 
     private var sidebarDetailShell: some View {
         let shellID = self.selectedSidebarDestination.id
-        return self.sidebarDetail
+        return self.detail(self.selectedSidebarDestination)
             .id(shellID)
             .chatEndPullHandoffLift()
             // Destination-style links replace this root inside the shared stack.
@@ -363,8 +432,8 @@ struct RootTabs: View {
     }
 
     @ViewBuilder
-    private var sidebarDetail: some View {
-        switch self.selectedSidebarDestination.rootScreen {
+    private func detail(_ destination: SidebarDestination) -> some View {
+        switch destination.rootScreen {
         case .chat:
             // Agent identity pill owns the chat header (prototype parity).
             ChatProTab(
@@ -423,7 +492,8 @@ struct RootTabs: View {
         case let .dashboard(path):
             DashboardPageScreen(
                 path: path,
-                title: self.selectedSidebarDestination.title,
+                title: destination.title,
+                embeddedInStack: self.usesPhoneTabs,
                 headerSidebarAction: self.sidebarHeaderAction,
                 onApprovalNotificationsRoute: self.openNotificationSettings)
                 .id(path)
@@ -433,12 +503,13 @@ struct RootTabs: View {
         case .sessions:
             CommandSessionsScreen(
                 sidebarModel: self.sidebarModel,
+                homeSessions: nil,
                 headerSidebarAction: self.sidebarHeaderAction,
                 openChat: { self.selectSidebarDestination(.chat) },
                 openSearch: { self.setSearchPresented(true) })
         case .files:
             AgentWorkspaceFilesTab(headerSidebarAction: self.sidebarHeaderAction)
-                .id(self.selectedSidebarDestination.id)
+                .id(destination.id)
         case .desktop:
             ControlUIHubScreen(
                 page: .desktop(source: nil, session: nil),
@@ -471,11 +542,16 @@ struct RootTabs: View {
         .environment(self.endPullHandoff)
     }
 
+    private var homeNeedsAttention: Bool {
+        self.hasApprovalInAnotherSession || !self.appModel.homeQuestions.isEmpty ||
+            !self.sidebarModel.failedHomeJobs(appModel: self.appModel).isEmpty
+    }
+
     private var hasApprovalInAnotherSession: Bool {
         let chat = self.appModel.chatPresentation.viewModel
         return self.appModel.pendingApprovalAttentionRequests.contains { request in
             guard request.sessionKey != nil else { return false }
-            guard self.selectedSidebarDestination == .chat, let chat, !chat.isNewChatDraft else { return true }
+            guard self.activeDestination == .chat, let chat, !chat.isNewChatDraft else { return true }
             return !self.appModel.approvalTargetsSession(
                 sourceSessionKey: request.sessionKey,
                 sourceAgentID: request.agentID,
@@ -487,7 +563,8 @@ struct RootTabs: View {
     /// Every destination header keeps this item; only split mode turns it into Hide.
     /// In drawer mode it stays a constant Show item while the drawer covers the card.
     /// The button observes presentation itself so opening never restructures the toolbar.
-    private var sidebarHeaderAction: OpenClawSidebarHeaderAction {
+    private var sidebarHeaderAction: OpenClawSidebarHeaderAction? {
+        guard !self.usesPhoneTabs else { return nil }
         let hidesSidebar = Self.sidebarHeaderControlHidesSidebar(
             isSidebarVisible: !self.isSidebarDrawerLayout && self.sidebarPresentation.isSettledPresented,
             layoutMode: self.isSidebarDrawerLayout ? .drawer : .split)
@@ -557,7 +634,7 @@ struct RootTabs: View {
               !self.isGatewayToastSwipeDismissed
         else { return nil }
         // In a chat, the strip above the composer carries the problem and its action; one place, not two.
-        if self.selectedSidebarDestination == .chat, !self.hasNeverHadGateway,
+        if self.activeDestination == .chat, !self.hasNeverHadGateway,
            ChatConnectionStatus.carries(problem, chatState: GatewayStatusBuilder.buildChat(appModel: self.appModel))
         {
             return nil
@@ -886,6 +963,19 @@ extension RootTabs {
     private func selectSidebarDestination(_ destination: SidebarDestination) {
         if let path = destination.settingsSheetPath {
             self.showSettings(path: path)
+            return
+        }
+        if self.usesPhoneTabs {
+            switch destination {
+            case .chat:
+                self.phoneTab = .chat
+            case .sessions:
+                self.phoneTab = .home
+                self.showsAllSessions = true
+            default:
+                self.phoneTab = .more
+                self.morePage = destination
+            }
             return
         }
         self.sidebarNavigationPath.removeAll()

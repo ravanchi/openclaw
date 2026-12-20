@@ -98,7 +98,29 @@ struct ChatSessionRosterSnapshot: Sendable {
     }
 }
 
+struct HomeSessions {
+    var rows: [OpenClawChatSessionEntry] = []
+    var partial = false
+
+    var workingAgents: Set<String> {
+        Set(self.rows.filter(SessionListGrouping.isWorking).compactMap { row in
+            OpenClawChatSessionKey.agentID(from: row.key) ?? row.agentId
+        })
+    }
+}
+
 extension NodeAppModel {
+    func loadHomeSessions() async throws -> HomeSessions {
+        let roster = try await self.loadChatSessionRoster(
+            limit: RootSidebarModel.sessionLimit, allAgents: true, allowCachedFallback: false)
+        let ids = Set(self.displayAgents.map(\.id))
+        let rows = CommandCenterTab.listedSessions(roster.sessions).filter { row in
+            guard let id = OpenClawChatSessionKey.agentID(from: row.key) ?? row.agentId else { return true }
+            return ids.contains(id)
+        }
+        return HomeSessions(rows: rows, partial: !roster.isComplete)
+    }
+
     fileprivate func loadChatSessionRosterPage(
         route: GatewayNodeSessionRoute,
         agentID: String?,
@@ -149,12 +171,14 @@ extension NodeAppModel {
     func loadChatSessionRoster(
         limit: Int,
         archived: Bool = false,
+        allAgents: Bool = false,
         allowCachedFallback: Bool = true) async throws -> ChatSessionRosterSnapshot
     {
         let sourceGatewayID = self.chatTranscriptCacheGatewayID
-        let sourceAgentID = self.chatDeliveryAgentId
+        let sourceAgentID = allAgents ? nil : self.chatDeliveryAgentId
+        let authority = self.operatorAuthorityGeneration
         guard self.isLocalChatFixtureEnabled || self.isOperatorGatewayConnected else {
-            guard allowCachedFallback else { throw URLError(.notConnectedToInternet) }
+            guard !allAgents, allowCachedFallback else { throw URLError(.notConnectedToInternet) }
             return await ChatSessionRosterSnapshot(
                 sessions: archived ? [] : self.loadCachedChatSessions(
                     gatewayID: sourceGatewayID,
@@ -184,14 +208,15 @@ extension NodeAppModel {
                         route: route, agentID: sourceAgentID, limit: limit, offset: offset, archived: archived)
                 }
                 guard GatewayStableIdentifier.matches(self.chatTranscriptCacheGatewayID, sourceGatewayID),
-                      self.chatDeliveryAgentId == sourceAgentID
+                      authority == self.operatorAuthorityGeneration,
+                      allAgents || self.chatDeliveryAgentId == sourceAgentID
                 else {
                     throw CancellationError()
                 }
             }
 
             // An interrupted page must not replace a more complete offline roster.
-            if !archived, snapshot.isComplete {
+            if !allAgents, !archived, snapshot.isComplete {
                 await self.storeCachedChatSessions(
                     snapshot.sessions,
                     gatewayID: sourceGatewayID,
@@ -207,7 +232,7 @@ extension NodeAppModel {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            guard allowCachedFallback, !archived else { throw error }
+            guard !allAgents, allowCachedFallback, !archived else { throw error }
             let cached = await self.loadCachedChatSessions(
                 gatewayID: sourceGatewayID,
                 agentID: sourceAgentID)
@@ -320,6 +345,14 @@ final class RootSidebarModel {
     #endif
 
     isolated deinit { self.sessionRefreshCoordinator.cancel() }
+
+    private var cronAuthority: UInt64?
+
+    func failedHomeJobs(appModel: NodeAppModel) -> [CronJob] {
+        guard self.cronAuthority == appModel.operatorAuthorityGeneration,
+              appModel.isOperatorGatewayConnected else { return [] }
+        return self.cronJobs.filter { Self.isFailedCronJob($0) }
+    }
 
     var failedCronJobCount: Int {
         self.cronJobs.count { Self.isFailedCronJob($0) }
@@ -606,7 +639,8 @@ final class RootSidebarModel {
 
         let loadedCronJobs = await cronJobs
         guard !Task.isCancelled else { return }
-        if let loadedCronJobs {
+        if let loadedCronJobs, isCurrentDrawer() {
+            self.cronAuthority = authority
             self.cronJobs = loadedCronJobs
         }
     }
@@ -717,6 +751,33 @@ final class RootSidebarModel {
         await task.value
     }
 
+    @ObservationIgnored private var homeRefresh: AsyncStream<Void>.Continuation?
+
+    func observeHomeSessions(appModel: NodeAppModel, update: (HomeSessions) -> Void) async {
+        self.homeRefresh?.finish()
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.homeRefresh = continuation
+        continuation.yield()
+        for await _ in stream {
+            guard !Task.isCancelled else { return }
+            do {
+                let snapshot = try await appModel.loadHomeSessions()
+                guard !Task.isCancelled else { return }
+                update(snapshot)
+            } catch {
+                guard !Task.isCancelled else { return }
+                update(HomeSessions(partial: true))
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch { return }
+        }
+    }
+
+    func refreshHomeSessions() {
+        self.homeRefresh?.yield()
+    }
+
     func observeSessionEvents(appModel: NodeAppModel) async {
         self.shareDestinationsOwner = appModel
         var subscription: GatewayServerEventSubscription?
@@ -734,6 +795,7 @@ final class RootSidebarModel {
             subscribe: {
                 let request = OpenClawChatGatewayRequests.subscribeSessions(timeoutMs: 12000)
                 _ = try await appModel.operatorSession.request(request)
+                self.refreshHomeSessions()
             },
             onEvent: { [weak self] frame in
                 await self?.handleSessionEvent(frame, appModel: appModel) ?? false
@@ -823,6 +885,9 @@ final class RootSidebarModel {
     }
 
     func handleSessionEvent(_ frame: EventFrame, appModel: NodeAppModel) async -> Bool {
+        if frame.event == "sessions.changed" || frame.event == "seqGap" {
+            self.refreshHomeSessions()
+        }
         guard let event = OpenClawChatGatewayPayloadCodec.event(from: frame) else {
             if frame.event == "sessions.changed" {
                 self.scheduleSessionRefresh(appModel: appModel)

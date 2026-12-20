@@ -118,7 +118,7 @@ struct LocalChatFixture {
                 thinkingdefault: "medium"),
             AgentSummary(
                 id: "automation",
-                name: "Automation",
+                name: ScreenshotFixtureMode.sessionStatesEnabled ? "Workflow Automation Assistant" : "Automation",
                 identity: ["emoji": AnyCodable("AU")],
                 workspace: "OpenClaw",
                 workspacegit: false,
