@@ -2,6 +2,7 @@ import SwiftUI
 
 extension EnvironmentValues {
     #if os(iOS)
+    @Entry public var openClawChatComposerFocusRequest = 0
     @Entry public var openClawChatPluginTile: (@MainActor (String, String) -> AnyView)?
     #endif
     @Entry public var openClawChatIsObscured: Bool = false

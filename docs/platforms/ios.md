@@ -165,11 +165,17 @@ Tap the reaction pill to toggle yours, or choose **Add Reaction** from the long-
 
 ## Sessions
 
-On iPhone, open **Home** to see your agents, work in progress, and recent chats. **Needs attention** appears when an agent asks a structured question, requests approval, or an enabled automation's last run failed. Tap an item to review it. Pull down to refresh.
+On iPhone, **Home** shows your agents and recent chats. Pull down to refresh. Under **Needs attention**, tap to review structured questions, approval requests, or enabled automations whose latest run failed.
 
-While connected, **My agents** shows which agents are working, even when another agent is selected. **Currently working** updates as chats start and finish work. Tap a chat to open it, or tap an agent to open its main chat. The middle tab shows the active agent's avatar and name. **More** lists pages you can open or pin to **Home**.
+While connected, **My agents** and **Currently working** show live activity across agents. Tap a chat to open it or an agent to open its main chat.
 
-Home shows up to six recent chats across agents, with pinned chats first. The iPad sidebar lists up to 15 recent top-level chats plus pinned chats. Recent transcripts stay readable offline.
+To add an agent, tap **+ Create** beside **My agents**. Enter a name and optionally choose an emoji and model. Tap **Create agent** to finish setup in chat. This requires Gateway administrator access.
+
+Tap an icon or slide across the bottom bar to switch tabs. The middle icon is the active agent's avatar. When you're already in chat, tap the avatar again to focus the collapsed message field. The grid on the right opens **More**, where you can open pages or pin them to **Home**.
+
+If you have multiple agents, hold the avatar to switch agents. You can also hold **Home** or **More** and slide onto the avatar. Slide up and release on a name, or lift your finger and tap a name. Choosing another agent opens its main chat. Tap outside the menu to cancel.
+
+Home shows the six most recently active chats across agents, newest first. The iPad sidebar lists up to 15 recent top-level chats plus pinned chats. Recent transcripts stay readable offline.
 
 On iPhone, **All sessions** lists chats across your agents while connected. When you have multiple agents, each row shows the agent’s name. On iPad, **Sessions** lists chats for the selected agent. Both lists have **Active**, **Snoozed**, **Automations**, and **Archived** filters. Automation-created sessions appear only under **Automations** and in search. To archive the open chat, choose **Chat actions** (•••) → **Archive**.
 

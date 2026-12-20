@@ -84,8 +84,8 @@ enum CleanChatComposerMetrics {
     /// Collapsed, the same controls sit concentric with the capsule.
     static let collapsedControlInset: CGFloat = 6
 
-    static func cornerRadius(expanded: Bool) -> CGFloat {
-        expanded ? self.expandedCornerRadius : self.controlTouchSize / 2 + self.collapsedControlInset
+    static func cornerRadius(expanded: Bool, collapsedInset: CGFloat = collapsedControlInset) -> CGFloat {
+        expanded ? self.expandedCornerRadius : self.controlTouchSize / 2 + collapsedInset
     }
 
     static var sendFill: Color {

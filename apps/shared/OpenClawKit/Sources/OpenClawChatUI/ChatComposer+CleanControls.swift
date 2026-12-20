@@ -45,7 +45,8 @@ extension OpenClawChatComposer {
         CleanComposerPhoneLayout(
             expanded: expanded,
             trailingControlsSpanRow: !self.isDictatingInComposer && self.cleanUsesStackedControls &&
-                !self.viewModel.isWaitingForComposerModelName)
+                !self.viewModel.isWaitingForComposerModelName,
+            collapsedControlInset: self.collapsedEditorInset)
         {
             // Open, the field hugs its lines so the layout can place them; closed, it takes the
             // controls' full height, which centers the line on them and keeps the whole pill tappable.
@@ -683,6 +684,7 @@ private struct CleanComposerModelChipLabel<Chevron: View>: View {
 struct CleanComposerPhoneLayout: Layout {
     let expanded: Bool
     let trailingControlsSpanRow: Bool
+    var collapsedControlInset: CGFloat = CleanChatComposerMetrics.collapsedControlInset
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         let width = proposal.width ?? 320
@@ -691,14 +693,12 @@ struct CleanComposerPhoneLayout: Layout {
     }
 
     private var leadingInset: CGFloat {
-        self.expanded ? CleanChatComposerMetrics.expandedLeadingControlInset :
-            CleanChatComposerMetrics.collapsedControlInset
+        self.expanded ? CleanChatComposerMetrics.expandedLeadingControlInset : self.collapsedControlInset
     }
 
     /// Also the bottom inset, so the primary disc stays concentric with the corner.
     private var trailingInset: CGFloat {
-        self.expanded ? CleanChatComposerMetrics.expandedControlInset :
-            CleanChatComposerMetrics.collapsedControlInset
+        self.expanded ? CleanChatComposerMetrics.expandedControlInset : self.collapsedControlInset
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {

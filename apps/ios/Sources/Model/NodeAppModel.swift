@@ -2212,7 +2212,7 @@ final class NodeAppModel {
         }
     }
 
-    private func refreshAgentsFromGateway(shouldApply: () -> Bool = { true }) async {
+    func refreshAgentsFromGateway(shouldApply: () -> Bool = { true }) async {
         do {
             guard let sourceGatewayID = self.chatTranscriptCacheGatewayID,
                   let sourceStore = await self.prepareChatOfflineStore(),
@@ -3711,6 +3711,12 @@ extension NodeAppModel {
     func homeMainKey(for session: OpenClawChatSessionEntry) -> String {
         guard let id = OpenClawChatSessionKey.agentID(from: session.key) else { return self.mainSessionKey }
         return SessionKey.makeAgentSessionKey(agentId: id, baseKey: self.mainSessionBaseKey)
+    }
+
+    func openAgentChat(_ id: String) {
+        guard id != self.chatAgentId else { return }
+        self.setSelectedAgentId(id)
+        self.openChat(sessionKey: self.mainSessionKey)
     }
 
     func openHomeSession(_ session: OpenClawChatSessionEntry) {

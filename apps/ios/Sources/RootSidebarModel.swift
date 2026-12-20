@@ -191,10 +191,14 @@ extension NodeAppModel {
             let snapshot: ChatSessionRosterSnapshot
             if self.isLocalChatFixtureEnabled {
                 let response = try await self.makeChatTransport().listSessions(limit: limit, archived: archived)
+                let rows = response.sessions.filter {
+                    ChatSessionSidebarModel.isSessionInActiveAgentScope(
+                        key: $0.key, agentID: $0.agentId, activeAgentID: sourceAgentID)
+                }
                 snapshot = ChatSessionRosterSnapshot(
-                    sessions: response.sessions,
+                    sessions: rows,
                     isCached: false,
-                    totalCount: response.totalCount,
+                    totalCount: rows.count,
                     isComplete: response.hasMore != true)
             } else {
                 guard let sourceGatewayID,
