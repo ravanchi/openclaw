@@ -16,6 +16,7 @@ struct AgentHomeView: View {
     @ScaledMetric(relativeTo: .subheadline) private var agentCardMinHeight: CGFloat = 54
     @AppStorage(RootTabs.pinnedSidebarPagesStorageKey) private var pinnedPages = ""
     @State private var roster: HomeSessions?
+    @State private var showsCreateAgent = false
     @Binding var showsAllSessions: Bool
     @State private var jobID: String?
 
@@ -42,6 +43,9 @@ struct AgentHomeView: View {
                         .padding(.bottom, self.bottomInset)
                 }
         }
+        .sheet(isPresented: self.$showsCreateAgent) {
+            CreateAgentSheet { self.selectDestination(.chat) }
+        }
         .task(id: self.observedAgents) {
             guard !self.observedAgents.isEmpty else {
                 self.roster = nil
@@ -65,7 +69,7 @@ struct AgentHomeView: View {
                 if !requests.isEmpty || !failures.isEmpty {
                     self.attention(requests, failures: failures)
                 }
-                if !agents.isEmpty {
+                if !agents.isEmpty || self.app.isOperatorGatewayConnected {
                     self.agentStrip(agents, requests: requests, working: working, recent: recent)
                 }
                 if !working.isEmpty {
@@ -258,8 +262,24 @@ struct AgentHomeView: View {
         let busy = self.roster?.workingAgents ?? Set(working.compactMap(self.agentID))
         let waiting = Set(requests.compactMap(\.homeAgentID))
         let unread = Set(recent.filter { $0.unread == true }.compactMap(self.agentID))
-        return VStack(alignment: .leading, spacing: 10) {
-            self.heading(String(localized: "My agents"), count: agents.count)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                self.heading(String(localized: "My agents"), count: agents.count)
+                Spacer()
+                Button {
+                    self.showsCreateAgent = true
+                } label: {
+                    Label("Create", systemImage: "plus")
+                        .font(OpenClawType.subheadSemiBold)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(OpenClawBrand.selection, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Create agent")
+                .accessibilityIdentifier("Home.CreateAgent")
+            }
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
                     ForEach(agents, id: \.id) { agent in

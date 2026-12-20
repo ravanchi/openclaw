@@ -270,6 +270,42 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
     }
 
+    func testHomeCreatesAgentAndOpensChat() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-initial-destination", "chat",
+            "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let tabs = self.phoneTabs(in: app)
+        XCTAssertTrue(tabs["Home"].waitForExistence(timeout: 30))
+        tabs["Home"].tap()
+        let create = app.buttons["Home.CreateAgent"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        self.capture("home-create", in: app)
+        create.tap()
+        let submit = app.buttons["CreateAgent.Submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        app.buttons["CreateAgent.Close"].tap()
+        XCTAssertTrue(tabs["Home"].isSelected)
+        create.tap()
+        let name = app.textFields["CreateAgent.Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        self.capture("create-sheet", in: app)
+        name.tap()
+        app.typeText("Scout")
+        XCTAssertTrue(submit.isEnabled)
+        submit.tap()
+        XCTAssertTrue(tabs["Scout"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs["Scout"].isSelected)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-message-input"].firstMatch.waitForExistence(timeout: 5))
+        self.capture("created-chat", in: app)
+    }
+
     func testPhoneChatTabFollowsSelectedAgent() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
         continueAfterFailure = false

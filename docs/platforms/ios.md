@@ -169,6 +169,8 @@ On iPhone, open **Home** to see your agents, work in progress, and recent chats.
 
 While connected, **My agents** shows which agents are working, even when another agent is selected. **Currently working** updates as chats start and finish work. Tap a chat to open it, or tap an agent to open its main chat.
 
+To add an agent, tap **+ Create** beside **My agents**. Enter a name and optionally choose an emoji and model. Tap **Create agent** to finish setup in chat. This requires Gateway administrator access.
+
 Tap an icon or slide across the bottom bar to switch tabs. The middle icon is the active agent's avatar. The grid on the right opens **More**, where you can open pages or pin them to **Home**.
 
 If you have multiple agents, hold the avatar to switch agents. You can also hold **Home** or **More** and slide onto the avatar. Slide up and release on a name, or lift your finger and tap a name. Choosing another agent opens its main chat. Tap outside the menu to cancel.

@@ -104759,6 +104759,9 @@
         }
       }
     },
+    "Create agent" : {
+
+    },
     "Create group" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -145262,6 +145265,9 @@
         }
       }
     },
+    "Gateway default" : {
+
+    },
     "Gateway Default" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -160188,6 +160194,9 @@
           }
         }
       }
+    },
+    "Initials" : {
+
     },
     "Input" : {
       "extractionState" : "stale",
@@ -191946,6 +191955,9 @@
           }
         }
       }
+    },
+    "New agent" : {
+
     },
     "New automation" : {
       "localizations" : {
@@ -384454,6 +384466,9 @@
           }
         }
       }
+    },
+    "You’ll finish setting up your agent in chat." : {
+
     },
     "You're connected" : {
       "extractionState" : "stale",

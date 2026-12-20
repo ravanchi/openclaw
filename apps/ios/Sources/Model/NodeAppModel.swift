@@ -2212,7 +2212,7 @@ final class NodeAppModel {
         }
     }
 
-    private func refreshAgentsFromGateway(shouldApply: () -> Bool = { true }) async {
+    func refreshAgentsFromGateway(shouldApply: () -> Bool = { true }) async {
         do {
             guard let sourceGatewayID = self.chatTranscriptCacheGatewayID,
                   let sourceStore = await self.prepareChatOfflineStore(),
