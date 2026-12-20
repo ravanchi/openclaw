@@ -27,6 +27,7 @@ struct AgentHomeView: View {
     let openApprovals: () -> Void
 
     var body: some View {
+        let agentIDs = self.scenePhase == .active ? self.observedAgents : nil
         NavigationStack {
             self.content
                 .navigationDestination(isPresented: self.$showsAllSessions) {
@@ -46,8 +47,9 @@ struct AgentHomeView: View {
         .sheet(isPresented: self.$showsCreateAgent) {
             CreateAgentSheet { self.selectDestination(.chat) }
         }
-        .task(id: self.observedAgents) {
-            guard !self.observedAgents.isEmpty else {
+        .task(id: agentIDs) {
+            guard let agentIDs else { return }
+            guard !agentIDs.isEmpty else {
                 self.roster = nil
                 return
             }
@@ -60,9 +62,8 @@ struct AgentHomeView: View {
         let requests = (self.app.homeQuestions + self.app.pendingApprovalAttentionRequests)
             .sorted { $0.createdAtMs < $1.createdAtMs }
         let failures = self.model.failedHomeJobs(appModel: self.app)
-        let sessions = self.visibleSessions
-        let working = sessions.filter { SessionListGrouping.isWorking($0) }
-        let recent = sessions.filter { !SessionListGrouping.isWorking($0) }
+        let recent = self.visibleSessions
+        let working = recent.filter { SessionListGrouping.isWorking($0) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 self.header
@@ -75,7 +76,7 @@ struct AgentHomeView: View {
                 if !working.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         self.heading(String(localized: "Currently working"), count: working.count)
-                        self.sessionRows(working)
+                        self.sessionRows(working, identifier: "Home.Working")
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
@@ -113,7 +114,7 @@ struct AgentHomeView: View {
                             .homePanel()
                         }
                     } else {
-                        self.sessionRows(Array(recent.prefix(6)))
+                        self.sessionRows(Array(recent.prefix(6)), identifier: "Home.Session")
                     }
                 }
                 self.shortcuts
@@ -137,14 +138,12 @@ struct AgentHomeView: View {
     }
 
     private var observedAgents: [String] {
-        guard self.scenePhase == .active,
-              self.app.isOperatorGatewayConnected || self.app.isScreenshotFixtureModeEnabled,
-              self.app.displayAgents.count > 1 else { return [] }
-        return self.app.displayAgents.map(\.id)
+        guard self.app.isOperatorGatewayConnected || self.app.isScreenshotFixtureModeEnabled else { return [] }
+        let agents = self.app.displayAgents
+        return agents.count > 1 ? agents.map(\.id) : []
     }
 
     private var visibleSessions: [OpenClawChatSessionEntry] {
-        let pins = self.app.displayedSidebarPins
         let now = self.model.now
         let rows = self.roster?
             .rows ?? (self.model.isPreparingDrawerSessions(appModel: self.app) ? [] : self.model.sessions)
@@ -152,9 +151,8 @@ struct AgentHomeView: View {
             CommandCenterTab.isListedChatSession(
                 row.key, mainSessionKey: self.app.homeMainKey(for: row), defaultSessionKey: self.app.mainSessionKey) &&
                 SessionStatusScope.active.includes(row, at: now)
-        }.map { pins?.project($0) ?? $0 }.sorted { lhs, rhs in
-            if (lhs.pinned == true) != (rhs.pinned == true) { return lhs.pinned == true }
-            return (lhs.lastActivityAt ?? lhs.updatedAt ?? 0) > (rhs.lastActivityAt ?? rhs.updatedAt ?? 0)
+        }.sorted { lhs, rhs in
+            (lhs.lastActivityAt ?? lhs.updatedAt ?? 0) > (rhs.lastActivityAt ?? rhs.updatedAt ?? 0)
         }
     }
 
@@ -344,7 +342,7 @@ struct AgentHomeView: View {
         self.app.homeAgentID(for: session)
     }
 
-    private func sessionRows(_ sessions: [OpenClawChatSessionEntry]) -> some View {
+    private func sessionRows(_ sessions: [OpenClawChatSessionEntry], identifier: String) -> some View {
         VStack(spacing: 0) {
             ForEach(sessions, id: \.key) { session in
                 Button {
@@ -360,7 +358,7 @@ struct AgentHomeView: View {
                         subtitle: name,
                         session: session)
                 }
-                .accessibilityIdentifier("Home.Session.\(session.key)")
+                .accessibilityIdentifier("\(identifier).\(session.key)")
                 if session.key != sessions.last?.key { Divider().padding(.leading, 62) }
             }
         }
@@ -392,11 +390,6 @@ struct AgentHomeView: View {
             Spacer(minLength: 0)
             if let session {
                 if session.unread == true { Circle().fill(OpenClawBrand.accentFill).frame(width: 7, height: 7) }
-                if session.pinned == true {
-                    Image(systemName: "pin.fill")
-                        .font(OpenClawType.caption)
-                        .foregroundStyle(OpenClawBrand.textSecondary)
-                }
                 if let ms = session.lastActivityAt ?? session.updatedAt, ms > 0 {
                     Text(verbatim: SessionPresentation.relativeTimeText(forMilliseconds: ms))
                         .font(OpenClawType.caption)

@@ -69,6 +69,7 @@ struct RootTabs: View {
     private let phoneTabs: [PhoneTab] = [.home, .chat, .more]
     private let usesPhoneTabs = UIDevice.current.userInterfaceIdiom == .phone
     @State private var phoneTab: PhoneTab = .chat
+    @State private var composerFocusRequest = 0
     @State private var morePage: SidebarDestination?
     @State private var showsAllSessions = false
     @State private var selectedSidebarDestination: SidebarDestination = Self.initialSidebarDestination
@@ -275,7 +276,9 @@ struct RootTabs: View {
         case let .page(destination):
             NavigationStack {
                 if destination == .chat {
-                    self.detail(.chat).chatEndPullHandoffLift()
+                    self.detail(.chat)
+                        .environment(\.openClawChatComposerFocusRequest, self.composerFocusRequest)
+                        .chatEndPullHandoffLift()
                 } else {
                     self.detail(destination)
                 }
@@ -325,7 +328,8 @@ struct RootTabs: View {
                             PhoneTabBar(
                                 tabs: self.phoneTabs,
                                 selection: self.$phoneTab,
-                                homeNeedsAttention: self.homeNeedsAttention)
+                                homeNeedsAttention: self.homeNeedsAttention,
+                                onChatRetap: { self.composerFocusRequest &+= 1 })
                         }
                     }
                 } else {

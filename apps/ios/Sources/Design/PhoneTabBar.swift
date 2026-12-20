@@ -15,6 +15,7 @@ struct PhoneTabBar: View {
     let tabs: [PhoneTab]
     @Binding var selection: PhoneTab
     let homeNeedsAttention: Bool
+    let onChatRetap: () -> Void
 
     @Environment(NodeAppModel.self) private var app
     @Environment(\.layoutDirection) private var direction
@@ -144,9 +145,18 @@ struct PhoneTabBar: View {
                 }
                 let tab = self.tab(at: value.location, width: width, frame: frame, size: size)
                 if self.showsAgents, tab == .chat { return }
+                let isTap = self.preview == nil && hypot(value.translation.width, value.translation.height) < 10
                 self.preview = nil
-                if let tab { self.selection = tab }
+                if let tab { self.activate(tab, isTap: isTap) }
             }
+    }
+
+    private func activate(_ tab: PhoneTab, isTap: Bool) {
+        if isTap, tab == .chat, self.selection == .chat {
+            self.onChatRetap()
+        } else {
+            self.selection = tab
+        }
     }
 
     private func agentID(at point: CGPoint) -> String? {
@@ -241,7 +251,7 @@ struct PhoneTabBar: View {
         let selected = tab == self.highlightedTab
         let attention = tab == .home && self.homeNeedsAttention
         return Button {
-            self.selection = tab
+            self.activate(tab, isTap: true)
         } label: {
             self.icon(tab)
                 .labelStyle(.iconOnly)
