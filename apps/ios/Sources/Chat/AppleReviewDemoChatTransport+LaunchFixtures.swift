@@ -555,6 +555,15 @@ extension ScreenshotFixtureMode {
             return entry
         }
         return [
+            fixtureSession("main", "Compare launch dates") {
+                $0.key = "agent:research:main"
+                $0.agentId = "research"
+                $0.hasActiveRun = true
+            },
+            fixtureSession("notes", "Interview notes") {
+                $0.key = "agent:research:notes"
+                $0.agentId = "research"
+            },
             fixtureSession(
                 "rows-spinner",
                 "Find out why the sidebar spinner keeps turning after the session ends on iPad"),

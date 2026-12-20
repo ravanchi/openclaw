@@ -266,7 +266,9 @@ extension OpenClawChatViewModel {
         }
         if incomplete || self.attachments.count < (editorAttachments?.count ?? 0) {
             self.composerNoticesBySession[self.visibleComposerKey] = String(
-                localized: "An attachment could not be loaded. Review the message and reattach the file before sending.")
+                localized: """
+                An attachment could not be loaded. Review the message and reattach the file before sending.
+                """)
         }
     }
 

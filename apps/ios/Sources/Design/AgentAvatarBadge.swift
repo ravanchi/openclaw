@@ -7,22 +7,27 @@ struct AgentAvatarBadge: View {
     @Environment(NodeAppModel.self) private var appModel
     let agent: AgentSummary
     let size: CGFloat
+    var prominent = false
 
     var body: some View {
         AgentAvatarArtwork(
             agent: self.agent,
             portrait: self.appModel.agentAvatarImage(for: self.agent.id),
             knowsAvatar: self.appModel.knowsAgentAvatar(for: self.agent.id),
-            size: self.size)
+            size: self.size,
+            prominent: self.prominent)
     }
 }
 
 /// The badge's drawing from already-resolved state, so a raster of it still follows the model.
 private struct AgentAvatarArtwork: View {
-    let agent: AgentSummary
+    let agent: AgentSummary?
+    var fallbackName = ""
+    var fallbackBadge: String?
     let portrait: UIImage?
     let knowsAvatar: Bool
     let size: CGFloat
+    var prominent = false
 
     var body: some View {
         ZStack {
@@ -32,15 +37,15 @@ private struct AgentAvatarArtwork: View {
                     .scaledToFill()
             } else {
                 Circle()
-                    .fill(OpenClawSidebarPalette.elevated)
+                    .fill(self.prominent ? OpenClawBrand.textStrong : OpenClawSidebarPalette.elevated)
                     .overlay(Circle().strokeBorder(OpenClawSidebarPalette.hairline, lineWidth: 1))
                 // Initials only once the portrait is known to be missing, so they never flash before it.
                 if self.knowsAvatar {
-                    Text(verbatim: AgentIdentityPresentation.badge(
-                        avatarText: self.agent.identity?["emoji"]?.value as? String,
-                        displayName: AgentIdentityPresentation.displayName(for: self.agent)))
-                        .font(OpenClawType.caption2Bold)
-                        .foregroundStyle(OpenClawSidebarPalette.textStrong)
+                    Text(verbatim: self.fallbackBadge ?? AgentIdentityPresentation.badge(
+                        avatarText: self.agent?.identity?["emoji"]?.value as? String,
+                        displayName: self.agent.map(AgentIdentityPresentation.displayName(for:)) ?? self.fallbackName))
+                        .font(self.prominent ? OpenClawType.headlineBold : OpenClawType.caption2Bold)
+                        .foregroundStyle(self.prominent ? OpenClawBrand.canvas : OpenClawSidebarPalette.textStrong)
                         .minimumScaleFactor(0.65)
                         .lineLimit(1)
                 }
@@ -57,9 +62,6 @@ private struct AgentAvatarArtwork: View {
 /// the renderer. The caller sets the name's font.
 struct AgentMenuLabel: View {
     @Environment(NodeAppModel.self) private var appModel
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let agent: AgentSummary
 
     var body: some View {
@@ -68,10 +70,41 @@ struct AgentMenuLabel: View {
             portrait: self.appModel.agentAvatarImage(for: self.agent.id),
             knowsAvatar: self.appModel.knowsAgentAvatar(for: self.agent.id),
             size: 24)
+        RenderedAgentLabel(name: AgentIdentityPresentation.displayName(for: self.agent), artwork: artwork)
+    }
+}
+
+struct ActiveAgentTabLabel: View {
+    @Environment(NodeAppModel.self) private var appModel
+
+    var body: some View {
+        let chat = self.appModel.chatPresentation
+        let pinned = chat.viewModel?.isAttachmentOwnerPinned == true
+        let id = self.appModel.chatAgentId
+        let name = pinned ? chat.presentationAgentName : self.appModel.chatAgentName
+        let artwork = AgentAvatarArtwork(
+            agent: self.appModel.displayAgents.first { $0.id == id },
+            fallbackName: name,
+            fallbackBadge: pinned ? chat.presentationAgentBadge : nil,
+            portrait: pinned ? chat.presentationAgentAvatar : self.appModel.agentAvatarImage(for: id),
+            knowsAvatar: true,
+            size: 24)
+        RenderedAgentLabel(name: name, artwork: artwork)
+    }
+}
+
+private struct RenderedAgentLabel: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let name: String
+    let artwork: AgentAvatarArtwork
+
+    var body: some View {
         Label {
-            Text(verbatim: AgentIdentityPresentation.displayName(for: self.agent))
+            Text(verbatim: self.name)
         } icon: {
-            self.rendered(artwork).renderingMode(.original)
+            self.rendered(self.artwork).renderingMode(.original)
         }
     }
 
@@ -83,6 +116,6 @@ struct AgentMenuLabel: View {
         guard let image = renderer.uiImage else {
             return Image(systemName: "person.crop.circle")
         }
-        return Image(uiImage: image)
+        return Image(uiImage: image.withRenderingMode(.alwaysOriginal))
     }
 }

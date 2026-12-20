@@ -13,7 +13,8 @@ struct RootSidebarRosterLoadingTests {
         struct Params: Decodable, Sendable {
             let offset: Int
             let limit: Int
-            let agentId: String
+            let agentId: String?
+            let includeAgentActivity: Bool?
             let archived: Bool?
             let search: String?
             let includeDerivedTitles: Bool?
@@ -91,6 +92,67 @@ struct RootSidebarRosterLoadingTests {
             await model.refresh(appModel: appModel)
             #expect(model.cronJobs.map(\.id) == ["briefing"])
             #expect(await requests.methods.filter { $0 == "cron.list" }.count == 2)
+        }
+    }
+
+    @Test func `home loads later agents and their main chats without optional activity support`() async throws {
+        try await self.withGateway(reply: { offset in
+            if offset == 0 {
+                return #"""
+                {"sessions":[{"key":"agent:alpha:main","agentId":"alpha","kind":"direct"}],
+                 "totalCount":3,"nextOffset":1,"hasMore":true}
+                """#
+            }
+            return #"""
+            {"sessions":[
+              {"key":"agent:research:main","agentId":"research","kind":"direct","hasActiveRun":true},
+              {"key":"agent:research:notes","kind":"direct","updatedAt":500}
+            ],"totalCount":3,"hasMore":false}
+            """#
+        }) { app, requests in
+            app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
+            let snapshot = try await app.loadHomeSessions()
+            #expect(snapshot.rows.map(\.key) == ["agent:alpha:main", "agent:research:main", "agent:research:notes"])
+            #expect(snapshot.workingAgents == ["research"])
+            #expect(!snapshot.partial)
+            let reads = await requests.values
+            #expect(reads.map(\.params.offset) == [0, 1])
+            #expect(reads.allSatisfy { $0.params.agentId == nil && $0.params.includeAgentActivity == nil })
+            #expect(app.chatAgentId == "alpha")
+        }
+    }
+
+    @Test func `home follows other agent without changing focus`() async throws {
+        let running = Mutex(false)
+        try await self.withGateway(reply: { _ in
+            let busy = running.withLock { $0 }
+            return #"""
+            {"sessions":[{"key":"agent:research:main","agentId":"research","hasActiveRun":\#(busy)}]}
+            """#
+        }) { app, requests in
+            app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
+            let model = RootSidebarModel()
+            let (snapshots, updates) = AsyncStream<HomeSessions>.makeStream()
+            var iterator = snapshots.makeAsyncIterator()
+            let watch = Task {
+                await model.observeHomeSessions(appModel: app) { updates.yield($0) }
+            }
+            defer { watch.cancel() }
+            let initial = await iterator.next()
+            #expect(initial?.workingAgents.isEmpty == true)
+            for busy in [true, false] {
+                running.withLock { $0 = busy }
+                let frame = EventFrame(type: "event", event: "sessions.changed", payload: AnyCodable([
+                    "sessionKey": "agent:research:main", "agentId": "research",
+                    "reason": "lifecycle", "phase": busy ? "start" : "end",
+                ]))
+                _ = await model.handleSessionEvent(frame, appModel: app)
+                let snapshot = await iterator.next()
+                #expect(snapshot?.workingAgents.contains("research") == busy)
+                #expect(snapshot?.rows.first?.hasActiveRun == busy)
+                #expect(app.chatAgentId == "alpha")
+            }
+            #expect(await requests.values.filter { $0.params.agentId == nil }.count == 3)
         }
     }
 

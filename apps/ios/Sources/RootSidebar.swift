@@ -815,6 +815,7 @@ struct RootSidebarPagesEditor: View {
 
     let onSelect: (RootTabs.SidebarDestination) -> Void
     var presentedAsSheet = true
+    var isMoreTab = false
 
     private var pinnedPages: [RootTabs.SidebarDestination] {
         RootTabs.pinnedSidebarPages(from: self.pinnedPagesStorage)
@@ -844,6 +845,18 @@ struct RootSidebarPagesEditor: View {
 
     private var pageList: some View {
         List {
+            if self.isMoreTab {
+                Section {
+                    RootSidebarGatewayControl(showsName: true, fallbackName: RootSidebar.gatewayName(
+                        serverName: self.appModel.gatewayServerName,
+                        remoteAddress: self.appModel.gatewayRemoteAddress))
+                    {
+                        self.onSelect(.gateway)
+                    }
+                    self.pageRow(.settings)
+                        .accessibilityIdentifier("RootTabs.Sidebar.Destination.settings")
+                }
+            }
             ForEach(RootTabs.pinnableSidebarPages
                 .filter { $0 != .desktop || self.appModel.isDesktopObserveAvailable })
             { destination in
@@ -853,7 +866,7 @@ struct RootSidebarPagesEditor: View {
         }
         .listStyle(.insetGrouped)
         .contentMargins(.top, 4, for: .scrollContent)
-        .navigationTitle(String(localized: "Pages"))
+        .navigationTitle(self.isMoreTab ? String(localized: "More") : String(localized: "Pages"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -874,7 +887,8 @@ struct RootSidebarPagesEditor: View {
                 self.onSelect(destination)
             } label: {
                 Label {
-                    Text(destination.sidebarTitle)
+                    Text(destination == .sessions && self.isMoreTab ? String(localized: "All Sessions") : destination
+                        .sidebarTitle)
                         .font(SettingsType.label)
                 } icon: {
                     NativeSettingsRowIcon(systemName: RootSidebarIcon.symbolName(for: destination))
@@ -884,21 +898,23 @@ struct RootSidebarPagesEditor: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                self.togglePinnedPage(destination)
-            } label: {
-                Image(systemName: isPinned ? "pin.fill" : "pin")
-                    .font(SettingsType.label)
-                    .foregroundStyle(isPinned ? OpenClawSidebarPalette.text : OpenClawSidebarPalette.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if destination != .settings {
+                Button {
+                    self.togglePinnedPage(destination)
+                } label: {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                        .font(SettingsType.label)
+                        .foregroundStyle(isPinned ? OpenClawSidebarPalette.text : OpenClawSidebarPalette.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(destination.sidebarTitle)
+                .accessibilityValue(
+                    isPinned
+                        ? String(localized: "Pinned")
+                        : String(localized: "Not pinned"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(destination.sidebarTitle)
-            .accessibilityValue(
-                isPinned
-                    ? String(localized: "Pinned")
-                    : String(localized: "Not pinned"))
         }
     }
 }

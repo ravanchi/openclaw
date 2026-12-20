@@ -87,7 +87,7 @@ openclaw gateway call node.list --params "{}"
 **Settings → Gateway** lists every paired Gateway. The checkmark marks the focused Gateway; the bolt control on another row keeps its operator session connected too. Only the focused Gateway gets the node session and device commands.
 
 - Credentials, TLS trust, cached chats, and queued messages are stored per Gateway. Swipe a Gateway to **Forget** it and remove all of these.
-- The sidebar footer's Gateway button opens **Add Gateway** or a quick picker. Drafts do not move between Gateways.
+- The Gateway button in **More** on iPhone or the sidebar footer on iPad opens **Add Gateway** or a quick picker. Drafts do not move between Gateways.
 - Demo and screenshot mode hide saved Gateways. Scan a QR code or paste a setup code to connect a real Gateway.
 
 ## Discovery paths
@@ -165,20 +165,24 @@ Tap the reaction pill to toggle yours, or choose **Add Reaction** from the long-
 
 ## Sessions
 
-The sidebar lists up to 15 recent top-level chats plus pinned chats. Recent transcripts stay readable offline.
+On iPhone, open **Home** to see your agents, work in progress, and recent chats. **Needs attention** appears when an agent asks a structured question, requests approval, or an enabled automation's last run failed. Tap an item to review it. Pull down to refresh.
 
-Choose **All Sessions…** for **Active**, **Snoozed**, **Automations**, or **Archived**. Automation-created sessions appear only under **Automations** and in search. To archive the open chat, choose **Chat actions** (•••) → **Archive**.
+While connected, **My agents** shows which agents are working, even when another agent is selected. **Currently working** updates as chats start and finish work. Tap a chat to open it, or tap an agent to open its main chat. The middle tab shows the active agent's avatar and name. **More** lists pages you can open or pin to **Home**.
+
+Home shows up to six recent chats across agents, with pinned chats first. The iPad sidebar lists up to 15 recent top-level chats plus pinned chats. Recent transcripts stay readable offline.
+
+On iPhone, **All sessions** lists chats across your agents while connected. When you have multiple agents, each row shows the agent’s name. On iPad, **Sessions** lists chats for the selected agent. Both lists have **Active**, **Snoozed**, **Automations**, and **Archived** filters. Automation-created sessions appear only under **Automations** and in search. To archive the open chat, choose **Chat actions** (•••) → **Archive**.
 
 Long-press a session for these actions:
 
 - **Snooze**: **In 1 hour**, **In 3 hours**, **This evening** (18:00 local, only when more than one hour away), **Tomorrow** (09:00 next day), or **Next week** (next Monday at 09:00, omitted on Sundays). A session wakes at its deadline, on a real inbound message, when a run completes, or with **Wake session**. Protected main sessions and archived sessions cannot be snoozed. Snooze only hides a session; it never stops runs or automations.
 - **Color**: red, blue, green, yellow, purple, orange, pink, or cyan. **Default** clears it.
 
-Open **Automations** in the sidebar to create, edit, pause, run, or delete scheduled tasks for the selected agent. **Open in Dashboard** has advanced options such as delivery and event triggers.
+Open **Automations** from **More** on iPhone or the sidebar on iPad to create, edit, pause, run, or delete scheduled tasks for the selected agent. **Open in Dashboard** has advanced options such as delivery and event triggers.
 
 ## Settings
 
-Open **Settings** in the sidebar. **Appearance**, **Voice & Talk**, **Permissions**, **Accessories**, and **Keep screen awake** work without a Dashboard connection.
+Open **More** → **Settings** on iPhone or **Settings** in the iPad sidebar. **Appearance**, **Voice & Talk**, **Permissions**, **Accessories**, and **Keep screen awake** work without a Dashboard connection.
 
 - **Appearance**: **System** (default), **Light**, or **Dark**.
 - **Notifications**: alerts, **Live Activities**, and [Agent finished](#agent-finished-alerts).
@@ -188,15 +192,15 @@ Open **Settings** in the sidebar. **Appearance**, **Voice & Talk**, **Permission
 
 To sign in to a model provider, open the model picker and choose **Sign in** or **Provider accounts**.
 
-The sidebar opens these Gateway pages in the embedded Dashboard. They need a connected `operator.admin` session:
+**More** on iPhone and the sidebar on iPad open these Gateway pages in the embedded Dashboard. They need a connected `operator.admin` session:
 
-| Sidebar destination | Dashboard path      |
-| ------------------- | ------------------- |
-| Activity            | `/activity`         |
-| Systems             | `/systems`          |
-| Workboard           | `/workboard`        |
-| Skill Workshop      | `/skills/workshop`  |
-| Instances           | `/settings/devices` |
+| Destination    | Dashboard path      |
+| -------------- | ------------------- |
+| Activity       | `/activity`         |
+| Systems        | `/systems`          |
+| Workboard      | `/workboard`        |
+| Skill Workshop | `/skills/workshop`  |
+| Instances      | `/settings/devices` |
 
 If the Gateway answers with a plain-text or JSON HTTP error (for example with `gateway.controlUi.enabled: false`), the app shows **Dashboard unavailable** with the HTTP status and **Reload**. If a page does not support the iOS app, a banner asks you to update the Gateway.
 

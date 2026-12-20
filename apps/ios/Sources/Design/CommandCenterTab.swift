@@ -171,10 +171,10 @@ struct CommandSessionsScreen: View {
     private static let interGroupSpacing: CGFloat = 20
 
     @Environment(NodeAppModel.self) private var appModel
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Live roster owner: the sidebar model keeps the active list current from session events.
     let sidebarModel: RootSidebarModel
+    let homeSessions: HomeSessions?
     let headerSidebarAction: OpenClawSidebarHeaderAction?
     let openChat: () -> Void
     let openSearch: () -> Void
@@ -220,7 +220,8 @@ struct CommandSessionsScreen: View {
             needsApproval: { approvals[$0] != nil },
             held: self.heldPlacement,
             personalPins: self.appModel.displayedSidebarPins,
-            homeKeys: [mainSessionKey, self.appModel.mainSessionKey])
+            homeKeys: self.homeSessions == nil ? [mainSessionKey, self.appModel.mainSessionKey] :
+                Set(visible.map { self.appModel.homeMainKey(for: $0) }))
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 self.notices
@@ -249,7 +250,8 @@ struct CommandSessionsScreen: View {
                                 self.familyRow(row) { node in
                                     self.sessionRow(
                                         node.session,
-                                        mainSessionKey: mainSessionKey,
+                                        mainSessionKey: self.homeSessions == nil ? mainSessionKey :
+                                            self.appModel.homeMainKey(for: node.session),
                                         categories: categories,
                                         approval: approvals[node.session])
                                 }
@@ -487,10 +489,17 @@ struct CommandSessionsScreen: View {
     {
         let stateLine = SessionListGrouping.stateLine(session, approval: approval)
         let title = SessionPresentation.title(session)
+        let agent = self.homeSessions == nil ? nil : self.appModel.homeAgentID(for: session)
+            .map { self.appModel.chatAgentDisplayName(for: $0) }
         let mark = SessionRowActivityMark(session: session)
         let isUnread = session.unread == true
         return Button {
-            self.openSessionKey(session.key, preview: session)
+            if self.homeSessions != nil {
+                self.appModel.openHomeSession(session)
+                self.openChat()
+            } else {
+                self.openSessionKey(session.key, preview: session)
+            }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 RootSidebarIcon.listMark(systemName: RootSidebarIcon.sessionSymbol)
@@ -503,6 +512,12 @@ struct CommandSessionsScreen: View {
                         .foregroundStyle(OpenClawBrand.textStrong)
                         // At accessibility sizes one line would leave a word or two of either.
                         .lineLimit(stateLine == nil || self.dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    if let agent {
+                        Text(verbatim: agent)
+                            .font(OpenClawType.captionMedium)
+                            .foregroundStyle(OpenClawBrand.textSecondary)
+                            .lineLimit(1)
+                    }
                     if let stateLine {
                         Text(Self.stateLineText(stateLine))
                             .lineLimit(self.dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -524,8 +539,9 @@ struct CommandSessionsScreen: View {
         .overlay(alignment: .leading) {
             OpenClawSessionColorStripe(color: session.color)
         }
-        .accessibilityLabel(Text(verbatim: ([title] + (stateLine.map(Self.spokenStateLine) ?? []))
-                .joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: ([title, agent]
+                .compactMap(\.self) + (stateLine.map(Self.spokenStateLine) ?? []))
+            .joined(separator: ", ")))
         .accessibilityIdentifier("SessionDashboard.Session.\(session.key)")
         // The label already reads the approval and "Subagents working" from the state line.
         .accessibilityValue(RootSidebar.sessionAccessibilityValue(
@@ -586,7 +602,7 @@ struct CommandSessionsScreen: View {
     // MARK: Data
 
     private var sourceSessions: [OpenClawChatSessionEntry] {
-        self.statusScope == .archived ? self.archived : self.sidebarModel.sessions
+        self.statusScope == .archived ? self.archived : self.homeSessions?.rows ?? self.sidebarModel.sessions
     }
 
     private func visibleSessions(mainSessionKey: String) -> [OpenClawChatSessionEntry] {
@@ -597,7 +613,7 @@ struct CommandSessionsScreen: View {
         return self.sourceSessions
             .filter { CommandCenterTab.isListedChatSession(
                 $0.key,
-                mainSessionKey: mainSessionKey,
+                mainSessionKey: self.homeSessions == nil ? mainSessionKey : self.appModel.homeMainKey(for: $0),
                 defaultSessionKey: self.appModel.mainSessionKey) }
             .filter { self.statusScope.includes($0, at: now, currentSessionKey: currentKey) }
     }
@@ -689,6 +705,7 @@ struct CommandSessionsScreen: View {
     /// The list failed with nothing to show. A failure that keeps rows is the partial-load notice instead.
     private var loadFailed: Bool {
         if self.statusScope == .archived { return self.archiveLoadFailed }
+        if let homeSessions { return homeSessions.partial && homeSessions.rows.isEmpty }
         return self.sidebarModel.sessions.isEmpty && !self.sidebarModel.isRefreshing &&
             self.sidebarModel.sessionErrorText != nil
     }
@@ -727,12 +744,16 @@ struct CommandSessionsScreen: View {
         if self.statusScope == .archived {
             self.archiveRefreshNonce += 1
         } else {
-            Task { await self.sidebarModel.refreshSessions(appModel: self.appModel) }
+            Task { await self.refreshSessions() }
         }
     }
 
     private var partialNoticeText: String? {
         if self.statusScope == .archived { return self.partialLoadText }
+        if let homeSessions {
+            return homeSessions.partial && !homeSessions.rows.isEmpty ?
+                String(localized: "Couldn’t load some sessions. Try again.") : nil
+        }
         return self.sidebarModel.sessions.isEmpty ? nil : self.sidebarModel.sessionErrorText
     }
 
@@ -794,12 +815,12 @@ struct CommandSessionsScreen: View {
     }
 
     private var refreshID: String {
-        "\(self.appModel.chatViewModelIdentityID):\(self.statusScope.rawValue):\(self.archiveRefreshNonce)"
+        let scope = "\(self.statusScope.rawValue):\(self.archiveRefreshNonce):\(self.homeSessions != nil)"
+        return "\(self.appModel.chatViewModelIdentityID):\(scope)"
     }
 
     private func openSessionKey(_ key: String, preview: OpenClawChatSessionEntry? = nil) {
         self.appModel.openChat(sessionKey: key, preview: preview)
-        self.dismiss()
         self.openChat()
     }
 
@@ -826,6 +847,7 @@ struct CommandSessionsScreen: View {
             await self.appModel.sessionGroups.refresh(appModel: self.appModel)
             await self.loadArchived()
         } else {
+            self.sidebarModel.refreshHomeSessions()
             // The roster owner also refreshes the session groups.
             await self.sidebarModel.refreshSessions(appModel: self.appModel)
         }
@@ -839,7 +861,8 @@ struct CommandSessionsScreen: View {
         do {
             let roster = try await self.appModel.loadChatSessionRoster(
                 limit: CommandCenterTab.recentSessionsFetchLimit,
-                archived: true)
+                archived: true,
+                allAgents: self.homeSessions != nil)
             guard !Task.isCancelled, self.statusScope == .archived,
                   self.appModel.chatTranscriptCacheGatewayID == sourceGatewayID else { return }
             self.archived = CommandCenterTab.listedSessions(roster.sessions)
