@@ -139,9 +139,19 @@ struct OpenClawChatComposer: View {
     @State var addSheetReturnsFocus = false
     @State private var addSheetBranchFocusOwner: OpenClawChatComposerPresentationOwner?
     @State var pickedAttachmentFocusIDs: Set<UUID> = []
-    /// Text or an attachment tile keeps the composer open when the keyboard goes down; only an empty
-    /// composer closes to one row.
-    @State var hasComposerContent = false
+    @State private var contentKeepsEditorExpanded = false
+
+    private var usesCompactDraft: Bool {
+        self.style == .standard && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    var collapsedEditorInset: CGFloat {
+        self.usesCompactDraft ? 3 : CleanChatComposerMetrics.collapsedControlInset
+    }
+
+    private var expandsCleanEditor: Bool {
+        self.isFocused || self.contentKeepsEditorExpanded || self.isDictatingInComposer
+    }
     #else
     @FocusState private var isFocused: Bool
     #endif
@@ -789,7 +799,7 @@ struct OpenClawChatComposer: View {
     @ViewBuilder
     private var cleanEditor: some View {
         #if os(iOS)
-        self.cleanPhoneEditor(expanded: self.isFocused || self.hasComposerContent || self.isDictatingInComposer)
+        self.cleanPhoneEditor(expanded: self.expandsCleanEditor)
             // One tap as dictation starts and one as it ends; nothing while the microphone listens.
                 .sensoryFeedback(trigger: self.isDictatingInComposer) { _, dictating in dictating ? .start : .stop }
                 .onChange(of: self.dictationTask == nil) { _, ended in
@@ -800,9 +810,10 @@ struct OpenClawChatComposer: View {
                 .background {
                     // Read the draft in its own section so typing does not re-evaluate the whole composer.
                     ChatComposerSection {
-                        Color.clear.onChange(
-                            of: self.viewModel.hasDraftToSend || !self.viewModel.composerPreparingAttachments.isEmpty,
-                            initial: true) { self.hasComposerContent = $1 }
+                        let keepOpen = self.usesCompactDraft
+                            ? self.showsAttachmentsStrip
+                            : self.viewModel.hasDraftToSend || !self.viewModel.composerPreparingAttachments.isEmpty
+                        Color.clear.onChange(of: keepOpen, initial: true) { self.contentKeepsEditorExpanded = $1 }
                     }
                 }
         #elseif os(macOS)
@@ -1567,6 +1578,11 @@ extension OpenClawChatComposer {
         }
         #endif
         if self.composerChrome == .clean {
+            #if os(iOS)
+            if self.usesCompactDraft, !self.expandsCleanEditor, self.composerPanels?.panel == nil {
+                return max(self.scaledBodyLineHeight, self.cleanControlHeight)
+            }
+            #endif
             return CleanChatComposerMetrics.editorMaxHeight(
                 lineHeight: self.scaledBodyLineHeight, onboarding: self.style == .onboarding)
         }
@@ -1593,7 +1609,8 @@ extension OpenClawChatComposer {
         #if os(macOS)
         self.isDesktopLayout ? CleanChatComposerMetrics.surfaceCornerRadius : 24
         #elseif os(iOS)
-        CleanChatComposerMetrics.cornerRadius(expanded: self.isFocused || self.hasComposerContent)
+        CleanChatComposerMetrics.cornerRadius(
+            expanded: self.expandsCleanEditor, collapsedInset: self.collapsedEditorInset)
         #else
         CleanChatComposerMetrics.surfaceCornerRadius
         #endif

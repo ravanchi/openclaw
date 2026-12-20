@@ -16,6 +16,7 @@ struct AgentAvatarBadge: View {
             knowsAvatar: self.appModel.knowsAgentAvatar(for: self.agent.id),
             size: self.size,
             prominent: self.prominent)
+            .accessibilityHidden(true)
     }
 }
 
@@ -44,7 +45,7 @@ private struct AgentAvatarArtwork: View {
                     Text(verbatim: self.fallbackBadge ?? AgentIdentityPresentation.badge(
                         avatarText: self.agent?.identity?["emoji"]?.value as? String,
                         displayName: self.agent.map(AgentIdentityPresentation.displayName(for:)) ?? self.fallbackName))
-                        .font(self.prominent ? OpenClawType.headlineBold : OpenClawType.caption2Bold)
+                        .font(self.prominent && self.size > 24 ? OpenClawType.headlineBold : OpenClawType.caption2Bold)
                         .foregroundStyle(self.prominent ? OpenClawBrand.canvas : OpenClawSidebarPalette.textStrong)
                         .minimumScaleFactor(0.65)
                         .lineLimit(1)
@@ -53,7 +54,6 @@ private struct AgentAvatarArtwork: View {
         }
         .frame(width: self.size, height: self.size)
         .clipShape(Circle())
-        .accessibilityHidden(true)
     }
 }
 
@@ -74,8 +74,9 @@ struct AgentMenuLabel: View {
     }
 }
 
-struct ActiveAgentTabLabel: View {
+struct ActiveAgentTabIcon: View {
     @Environment(NodeAppModel.self) private var appModel
+    let selected: Bool
 
     var body: some View {
         let chat = self.appModel.chatPresentation
@@ -88,8 +89,11 @@ struct ActiveAgentTabLabel: View {
             fallbackBadge: pinned ? chat.presentationAgentBadge : nil,
             portrait: pinned ? chat.presentationAgentAvatar : self.appModel.agentAvatarImage(for: id),
             knowsAvatar: true,
-            size: 24)
-        RenderedAgentLabel(name: name, artwork: artwork)
+            size: 24,
+            prominent: self.selected)
+        artwork
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: name))
     }
 }
 

@@ -3713,6 +3713,12 @@ extension NodeAppModel {
         return SessionKey.makeAgentSessionKey(agentId: id, baseKey: self.mainSessionBaseKey)
     }
 
+    func openAgentChat(_ id: String) {
+        guard id != self.chatAgentId else { return }
+        self.setSelectedAgentId(id)
+        self.openChat(sessionKey: self.mainSessionKey)
+    }
+
     func openHomeSession(_ session: OpenClawChatSessionEntry) {
         if let id = self.homeAgentID(for: session), id != self.chatAgentId {
             self.setSelectedAgentId(id)

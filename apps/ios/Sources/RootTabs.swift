@@ -66,10 +66,7 @@ struct RootTabs: View {
     @AppStorage("gateway.manual.enabled") private var manualGatewayEnabled: Bool = false
     @AppStorage("gateway.manual.host") private var manualGatewayHost: String = ""
     @AppStorage("onboarding.quickSetupDismissed") private var quickSetupDismissed: Bool = false
-    private enum PhoneTab {
-        case home, chat, more
-    }
-
+    private let phoneTabs: [PhoneTab] = [.home, .chat, .more]
     private let usesPhoneTabs = UIDevice.current.userInterfaceIdiom == .phone
     @State private var phoneTab: PhoneTab = .chat
     @State private var morePage: SidebarDestination?
@@ -258,45 +255,47 @@ struct RootTabs: View {
         guard self.usesPhoneTabs else { return self.selectedSidebarDestination }
         switch self.phoneTab {
         case .home: return .sessions
-        case .chat: return .chat
+        case let .page(destination): return destination
         case .more: return self.morePage
         }
     }
 
-    private var phoneTabs: some View {
-        TabView(selection: self.$phoneTab) {
-            Tab("Home", systemImage: "house", value: PhoneTab.home) {
-                AgentHomeView(
-                    showsAllSessions: self.$showsAllSessions,
-                    model: self.sidebarModel,
-                    selectDestination: self.selectSidebarDestination,
-                    openSearch: { self.setSearchPresented(true) },
-                    openApprovals: { self.selectSettingsRoute(.approvals) })
-                    .id(self.appModel.operatorAuthorityGeneration)
-            }
-            .badge(self.homeNeedsAttention ? Text(verbatim: "!") : nil)
-            Tab(value: PhoneTab.chat) {
-                NavigationStack {
-                    self.detail(.chat)
-                        .chatEndPullHandoffLift()
+    @ViewBuilder
+    private func phoneTabContent(_ tab: PhoneTab, bottomInset: CGFloat) -> some View {
+        switch tab {
+        case .home:
+            AgentHomeView(
+                showsAllSessions: self.$showsAllSessions,
+                model: self.sidebarModel,
+                bottomInset: bottomInset,
+                selectDestination: self.selectSidebarDestination,
+                openSearch: { self.setSearchPresented(true) },
+                openApprovals: { self.selectSettingsRoute(.approvals) })
+                .id(self.appModel.operatorAuthorityGeneration)
+        case let .page(destination):
+            NavigationStack {
+                if destination == .chat {
+                    self.detail(.chat).chatEndPullHandoffLift()
+                } else {
+                    self.detail(destination)
                 }
-                .environment(self.endPullHandoff)
-            } label: {
-                ActiveAgentTabLabel()
             }
-            Tab("More", systemImage: "ellipsis", value: PhoneTab.more) {
-                NavigationStack {
-                    RootSidebarPagesEditor(
-                        onSelect: self.selectSidebarDestination,
-                        presentedAsSheet: false,
-                        isMoreTab: true)
-                        .navigationDestination(item: self.$morePage) { page in
-                            self.detail(page)
-                        }
-                }
+            .padding(.bottom, bottomInset)
+            .background(OpenClawBrand.canvas)
+            .environment(self.endPullHandoff)
+        case .more:
+            NavigationStack {
+                RootSidebarPagesEditor(
+                    onSelect: self.selectSidebarDestination,
+                    presentedAsSheet: false,
+                    isMoreTab: true)
+                    .contentMargins(.bottom, bottomInset, for: .scrollContent)
+                    .navigationDestination(item: self.$morePage) { page in
+                        self.detail(page)
+                            .padding(.bottom, bottomInset)
+                    }
             }
         }
-        .tabViewStyle(.tabBarOnly)
     }
 
     private var sidebarSplitContent: some View {
@@ -308,7 +307,27 @@ struct RootTabs: View {
                 isDrawerLayout: isDrawerLayout)
             Group {
                 if self.usesPhoneTabs {
-                    self.phoneTabs
+                    let showsBar = proxy.safeAreaInsets.bottom < 100
+                    let barInset = showsBar ? PhoneTabBar.contentInset : 0
+                    TabView(selection: self.$phoneTab) {
+                        ForEach(self.phoneTabs, id: \.self) { tab in
+                            Tab(value: tab) {
+                                self.phoneTabContent(tab, bottomInset: barInset)
+                                    .toolbarVisibility(.hidden, for: .tabBar)
+                            } label: {
+                                EmptyView()
+                            }
+                        }
+                    }
+                    .tabViewStyle(.tabBarOnly)
+                    .overlay(alignment: .bottom) {
+                        if showsBar {
+                            PhoneTabBar(
+                                tabs: self.phoneTabs,
+                                selection: self.$phoneTab,
+                                homeNeedsAttention: self.homeNeedsAttention)
+                        }
+                    }
                 } else {
                     RootSidebarShell(
                         sidebarWidth: sidebarWidth,
@@ -966,13 +985,12 @@ extension RootTabs {
             return
         }
         if self.usesPhoneTabs {
-            switch destination {
-            case .chat:
-                self.phoneTab = .chat
-            case .sessions:
+            if self.phoneTabs.contains(.page(destination)) {
+                self.phoneTab = .page(destination)
+            } else if destination == .sessions {
                 self.phoneTab = .home
                 self.showsAllSessions = true
-            default:
+            } else {
                 self.phoneTab = .more
                 self.morePage = destination
             }

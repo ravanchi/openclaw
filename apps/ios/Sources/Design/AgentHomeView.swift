@@ -20,6 +20,7 @@ struct AgentHomeView: View {
     @State private var jobID: String?
 
     let model: RootSidebarModel
+    let bottomInset: CGFloat
     let selectDestination: (RootTabs.SidebarDestination) -> Void
     let openSearch: () -> Void
     let openApprovals: () -> Void
@@ -38,6 +39,7 @@ struct AgentHomeView: View {
                             action: { self.showsAllSessions = false }),
                         openChat: { self.selectDestination(.chat) },
                         openSearch: self.openSearch)
+                        .padding(.bottom, self.bottomInset)
                 }
         }
         .task(id: self.observedAgents) {
@@ -113,7 +115,7 @@ struct AgentHomeView: View {
                 self.shortcuts
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 20)
+            .padding(.bottom, 20 + self.bottomInset)
         }
         .buttonStyle(.plain)
         .foregroundStyle(OpenClawBrand.textStrong)
@@ -121,6 +123,7 @@ struct AgentHomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: self.$jobID) { id in
             AutomationsScreen(gatewayID: self.app.chatTranscriptCacheGatewayID, initialJobID: id)
+                .padding(.bottom, self.bottomInset)
         }
         .refreshable {
             await self.model.refresh(appModel: self.app)
@@ -262,10 +265,7 @@ struct AgentHomeView: View {
                     ForEach(agents, id: \.id) { agent in
                         let selected = agent.id == self.app.chatAgentId
                         Button {
-                            if !selected {
-                                self.app.setSelectedAgentId(agent.id)
-                                self.app.openChat(sessionKey: self.app.mainSessionKey)
-                            }
+                            self.app.openAgentChat(agent.id)
                             self.selectDestination(.chat)
                         } label: {
                             HStack(spacing: 10) {
