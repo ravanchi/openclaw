@@ -229,6 +229,30 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Research"].exists)
     }
 
+    func testHomeOpensFinishedAutomationFromActivity() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-info-populated", "--openclaw-automations-long-list",
+            "--openclaw-initial-destination", "chat", "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let home = self.phoneTabs(in: app)["Home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 30))
+        home.tap()
+        let run = app.buttons["Home.Activity.event-7"]
+        XCTAssertTrue(run.waitForExistence(timeout: 5))
+        app.swipeUp()
+        XCTAssertTrue(run.label.contains("Research"))
+        XCTAssertTrue(run.label.contains("Completed"))
+        self.capture("home-automation-run", in: app)
+        run.tap()
+        XCTAssertTrue(app.buttons["Run now"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Research"].exists)
+    }
+
     func testHomeOpensQuestionInChat() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
         continueAfterFailure = false
@@ -267,7 +291,11 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let working = app.buttons["Home.Working.agent:main:rows-mapping"]
         XCTAssertTrue(working.waitForExistence(timeout: 5))
         let research = app.buttons["Home.Agent.research"]
-        XCTAssertTrue(app.buttons["Home.Working.agent:research:main"].waitForExistence(timeout: 5))
+        let live = app.buttons["Home.Working.agent:research:main"]
+        XCTAssertTrue(live.waitForExistence(timeout: 5))
+        XCTAssertTrue(live.label.contains("Checking the release calendar for conflicts."))
+        XCTAssertTrue(live.label.contains("Compare launch dates"))
+        XCTAssertTrue(live.label.contains("Research"))
         XCTAssertTrue(research.label.contains("Working"), research.label)
         XCTAssertFalse(research.isSelected)
         XCTAssertTrue(app.buttons["Home.Agent.main"].isSelected)
@@ -282,18 +310,30 @@ final class AdaptiveLayoutUITests: XCTestCase {
         app.swipeUp()
         let all = app.buttons["Home.AllSessions"]
         XCTAssertTrue(all.waitForExistence(timeout: 5))
-        let notes = app.buttons["Home.Activity.agent:research:notes"]
+        let notes = app.buttons["Home.Activity.event-6"]
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         XCTAssertTrue(notes.label.contains("Research"))
         XCTAssertTrue(notes.label.contains("Completed"))
         XCTAssertTrue(notes.label.contains("Compared five interviews"))
-        let timedOut = app.buttons["Home.Activity.agent:main:rows-screens"]
+        let timedOut = app.buttons["Home.Activity.event-5"]
         XCTAssertTrue(timedOut.label.contains("Timed out"))
         XCTAssertFalse(timedOut.label.contains("An earlier map"))
         XCTAssertLessThan(notes.frame.minY, timedOut.frame.minY)
-        XCTAssertFalse(app.buttons["Home.Activity.agent:research:main"].exists)
-        XCTAssertFalse(app.buttons["Home.Activity.agent:main:rows-spinner"].exists)
+        let earlier = app.buttons["Home.Activity.event-4"]
+        XCTAssertTrue(earlier.label.contains("Interview notes"))
+        XCTAssertTrue(earlier.label.contains("Cancelled"))
+        XCTAssertFalse(earlier.label.contains("Compared five interviews"))
+        XCTAssertLessThan(timedOut.frame.minY, earlier.frame.minY)
         self.capture("home-feed", in: app)
+        let more = app.buttons["Home.ActivityMore"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        let older = app.buttons["Home.Activity.event-1"]
+        XCTAssertTrue(older.waitForExistence(timeout: 5))
+        XCTAssertTrue(older.label.contains("Interview notes"))
+        XCTAssertFalse(older.label.contains("Compared five interviews"))
+        XCTAssertFalse(more.exists)
+        XCTAssertTrue(notes.exists)
         all.tap()
         XCTAssertTrue(app.buttons["Sessions.StatusScope"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["SessionDashboard.Session.agent:research:main"].waitForExistence(timeout: 5))
@@ -318,7 +358,7 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let home = self.phoneTabs(in: app)["Home"]
         XCTAssertTrue(home.waitForExistence(timeout: 30))
         home.tap()
-        let notes = app.buttons["Home.Activity.agent:research:notes"]
+        let notes = app.buttons["Home.Activity.event-6"]
         app.swipeUp()
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         self.capture("home-active", in: app)
@@ -352,7 +392,7 @@ final class AdaptiveLayoutUITests: XCTestCase {
         tabs["Home"].tap()
         XCTAssertTrue(app.buttons["Home.Working.agent:research:main"].waitForExistence(timeout: 5))
         app.swipeUp()
-        let notes = app.buttons["Home.Activity.agent:research:notes"]
+        let notes = app.buttons["Home.Activity.event-6"]
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
         notes.tap()
         XCTAssertTrue(tabs["Research"].waitForExistence(timeout: 5))
@@ -360,6 +400,11 @@ final class AdaptiveLayoutUITests: XCTestCase {
         tabs["Home"].tap()
         XCTAssertTrue(app.buttons["Home.Working.agent:main:rows-mapping"].waitForExistence(timeout: 5))
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        app.swipeDown()
+        app.buttons["Home.Working.agent:main:rows-mapping"].tap()
+        XCTAssertTrue(tabs["Molty"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs["Molty"].isSelected)
+        XCTAssertEqual(app.staticTexts["chat-header-title"].label, "iOS mapping, tempbook")
     }
 
     func testHomeCreationMenu() throws {

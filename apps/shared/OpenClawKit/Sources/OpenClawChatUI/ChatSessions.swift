@@ -702,7 +702,7 @@ public struct OpenClawChatSessionEntry: Codable, Identifiable, Sendable, Hashabl
     public var lastRunError: String?
     public var hasActiveRun: Bool?
     public var activeRunIds: [String]?
-    var lastRunId: String?
+    public var lastRunId: String?
     var yieldWaitReasons: [String]?
     public var hasActiveSubagentRun: Bool?
     public var subagentRunState: String?

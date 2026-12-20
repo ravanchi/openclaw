@@ -98,6 +98,53 @@ struct ChatSessionRosterSnapshot: Sendable {
     }
 }
 
+@MainActor
+@Observable
+final class HomeRunHistory {
+    private(set) var runs: [AuditActivityAgentRunV1]?
+    private(set) var nextCursor: String?
+    private(set) var loading = false
+    private(set) var failed = false
+    private var paged = false
+
+    func load(app: NodeAppModel, older: Bool = false) async {
+        guard !self.loading, !older || self.nextCursor != nil else { return }
+        let cursor = older ? self.nextCursor : nil
+        let authority = app.operatorAuthorityGeneration
+        self.loading = true
+        defer { self.loading = false }
+        do {
+            let page = try await app.loadHomeRunHistory(cursor: cursor)
+            guard !Task.isCancelled, authority == app.operatorAuthorityGeneration else { return }
+            self.merge(page, cursor: cursor)
+            self.failed = false
+        } catch {
+            guard !Task.isCancelled, authority == app.operatorAuthorityGeneration else { return }
+            self.failed = true
+        }
+    }
+
+    func merge(_ page: AuditActivityListResult, cursor: String?) {
+        let finished = page.events.compactMap { event -> AuditActivityAgentRunV1? in
+            guard case let .agentRun(run) = event, run.schemaversion == 1,
+                  run.action.value as? String == "agent.run.finished" else { return nil }
+            return run
+        }
+        let previous = self.runs ?? []
+        let ids = Set(finished.map(\.eventid))
+        let overlaps = self.paged && page.nextcursor != nil && previous.contains { ids.contains($0.eventid) }
+        let retain = cursor != nil || overlaps
+        if cursor != nil || !overlaps {
+            self.nextCursor = page.nextcursor == cursor ? nil : page.nextcursor
+        }
+        self.paged = retain
+        var seen: Set<String> = []
+        self.runs = (finished + (retain ? previous : []))
+            .filter { seen.insert($0.eventid).inserted }
+            .sorted { ($0.occurredat, $0.sequence) > ($1.occurredat, $1.sequence) }
+    }
+}
+
 struct HomeSessions {
     var rows: [OpenClawChatSessionEntry] = []
     var partial = false
@@ -110,6 +157,25 @@ struct HomeSessions {
 }
 
 extension NodeAppModel {
+    func loadHomeRunHistory(cursor: String?) async throws -> AuditActivityListResult {
+        if self.isLocalChatFixtureEnabled {
+            return ScreenshotFixtureMode.homeRunHistory(cursor: cursor)
+        }
+        guard self.isOperatorGatewayConnected, let gatewayID = self.chatTranscriptCacheGatewayID,
+              let route = await self.operatorSession.currentRoute(ifGatewayID: gatewayID)
+        else { throw URLError(.notConnectedToInternet) }
+        var params = ["kind": AnyCodable("agent_run"), "limit": AnyCodable(40)]
+        if let cursor { params["cursor"] = AnyCodable(cursor) }
+        let page = try await self.operatorSession.request(
+            method: "audit.activity.list",
+            params: params,
+            timeoutMs: 12000,
+            ifCurrentRoute: route,
+            as: AuditActivityListResult.self)
+        guard await self.operatorSession.currentRoute() == route else { throw CancellationError() }
+        return page
+    }
+
     func loadHomeSessions() async throws -> HomeSessions {
         let roster = try await self.loadChatSessionRoster(
             limit: RootSidebarModel.sessionLimit, allAgents: true, allowCachedFallback: false)
@@ -356,7 +422,7 @@ final class RootSidebarModel {
 
     private var cronAuthority: UInt64?
 
-    private func homeJobs(appModel: NodeAppModel) -> [CronJob] {
+    func homeJobs(appModel: NodeAppModel) -> [CronJob] {
         guard self.cronAuthority == appModel.operatorAuthorityGeneration,
               appModel.isOperatorGatewayConnected || appModel.isScreenshotFixtureModeEnabled else { return [] }
         return self.cronJobs
@@ -771,22 +837,60 @@ final class RootSidebarModel {
         await task.value
     }
 
-    @ObservationIgnored private var homeRefresh: AsyncStream<Void>.Continuation?
+    @MainActor
+    private final class HomeObservation {
+        let refresh = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        private let update: (HomeSessions) -> Void
+        private var snapshot = HomeSessions()
+        private var live: [String: SessionObserverDigest] = [:]
 
-    func observeHomeSessions(appModel: NodeAppModel, update: (HomeSessions) -> Void) async {
-        self.homeRefresh?.finish()
-        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        self.homeRefresh = continuation
-        continuation.yield()
-        for await _ in stream {
+        init(update: @escaping (HomeSessions) -> Void) {
+            self.update = update
+        }
+
+        func receive(_ digest: SessionObserverDigest, activeAgentID: String?) {
+            let rows = ChatSessionSidebarModel.applying(
+                observerDigest: digest, to: self.snapshot.rows, activeAgentId: activeAgentID)
+            guard !rows.isTriviallyIdentical(to: self.snapshot.rows) else { return }
+            self.live[digest.sessionkey] = digest
+            self.snapshot.rows = rows
+            self.update(self.snapshot)
+        }
+
+        func publish(_ snapshot: HomeSessions, activeAgentID: String?) {
+            self.snapshot = snapshot
+            if !self.live.isEmpty {
+                var retained: [String: SessionObserverDigest] = [:]
+                self.snapshot.rows = snapshot.rows.map { row in
+                    guard let digest = self.live[row.key] else { return row }
+                    let updated = ChatSessionSidebarModel.applying(
+                        observerDigest: digest, to: [row], activeAgentId: activeAgentID)
+                    guard let current = updated.first, current != row else { return row }
+                    retained[row.key] = digest
+                    return current
+                }
+                self.live = retained
+            }
+            self.update(self.snapshot)
+        }
+    }
+
+    @ObservationIgnored private weak var homeObservation: HomeObservation?
+
+    func observeHomeSessions(appModel: NodeAppModel, update: @escaping (HomeSessions) -> Void) async {
+        self.homeObservation?.refresh.continuation.finish()
+        let observation = HomeObservation(update: update)
+        self.homeObservation = observation
+        observation.refresh.continuation.yield()
+        for await _ in observation.refresh.stream {
             guard !Task.isCancelled else { return }
             do {
                 let snapshot = try await appModel.loadHomeSessions()
-                guard !Task.isCancelled else { return }
-                update(snapshot)
+                guard !Task.isCancelled, observation === self.homeObservation else { return }
+                observation.publish(snapshot, activeAgentID: appModel.chatDeliveryAgentId)
             } catch {
-                guard !Task.isCancelled else { return }
-                update(HomeSessions(partial: true))
+                guard !Task.isCancelled, observation === self.homeObservation else { return }
+                observation.publish(HomeSessions(partial: true), activeAgentID: appModel.chatDeliveryAgentId)
             }
             do {
                 try await Task.sleep(for: .milliseconds(250))
@@ -795,7 +899,7 @@ final class RootSidebarModel {
     }
 
     func refreshHomeSessions() {
-        self.homeRefresh?.yield()
+        self.homeObservation?.refresh.continuation.yield()
     }
 
     func observeSessionEvents(appModel: NodeAppModel) async {
@@ -957,6 +1061,7 @@ final class RootSidebarModel {
                 }
             }
         case let .sessionObserver(digest):
+            self.homeObservation?.receive(digest, activeAgentID: appModel.chatDeliveryAgentId)
             self.applyEventRows(ChatSessionSidebarModel.applying(
                 observerDigest: digest,
                 to: self.sessions,

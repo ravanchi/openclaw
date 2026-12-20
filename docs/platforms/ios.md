@@ -167,7 +167,7 @@ Tap the reaction pill to toggle yours, or choose **Add Reaction** from the long-
 
 On iPhone Home, **Upcoming** lists the next three scheduled tasks across agents. Tap one for details or **Show more** to expand. **Needs attention** lists structured questions, approvals, and failed automations.
 
-While connected, **Currently working** shows live tasks. Tap a task for its chat or an agent under **My agents** for its main chat.
+**Happening now** shows live tasks across agents, with progress and elapsed time when available. Tap a task for its chat or an agent under **My agents** for its main chat.
 
 Tap **Home → +** for **New Chat**, **New Automation**, or **New Agent**. Chats and automations use the active agent. Creating automations and agents requires Gateway administrator access.
 
@@ -179,7 +179,7 @@ Drag up to two icons from **More** onto the tab bar. When full, drop onto a cust
 
 Hold the avatar or slide onto it from another tab. Release on a name or tap it to switch agents. Tap outside to cancel.
 
-**Activity** groups up to six recent chat updates by day, with current Gateway recaps when available. Tap to open a chat. Pull down to refresh.
+**Activity** groups finished runs by day. Tap a run to open its chat or automation. **Show more** loads older runs. If run history is unavailable, Home shows recent chats.
 
 Swipe right from the left edge on iPhone or tap the chat sidebar button for the selected agent’s pins and up to 15 recent chats. Swipe left to close. Recent transcripts stay readable offline.
 

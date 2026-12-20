@@ -45,13 +45,25 @@ struct RootSidebarRosterLoadingTests {
             self.cronReplies.isEmpty ? "[]" : self.cronReplies.removeFirst()
         }
 
-        func record(_ message: URLSessionWebSocketTask.Message) throws -> Request {
-            let data: Data = switch message {
+        nonisolated static func auditParams(_ message: URLSessionWebSocketTask.Message)
+            throws -> AuditActivityListParams
+        {
+            struct AuditRequest: Decodable {
+                let params: AuditActivityListParams
+            }
+            return try JSONDecoder().decode(AuditRequest.self, from: self.data(message)).params
+        }
+
+        private nonisolated static func data(_ message: URLSessionWebSocketTask.Message) throws -> Data {
+            switch message {
             case let .data(value): value
             case let .string(value): Data(value.utf8)
             @unknown default: throw URLError(.cannotParseResponse)
             }
-            let request = try JSONDecoder().decode(Request.self, from: data)
+        }
+
+        func record(_ message: URLSessionWebSocketTask.Message) throws -> Request {
+            let request = try JSONDecoder().decode(Request.self, from: Self.data(message))
             self.values.append(request)
             return request
         }
@@ -173,6 +185,55 @@ struct RootSidebarRosterLoadingTests {
         }
     }
 
+    @Test func `home pages finished runs across agents and preserves older events on refresh`() async throws {
+        @Sendable func event(_ id: Int, started: Bool = false) -> String {
+            let action = started ? "started" : "finished"
+            let status = started ? "started" : "succeeded"
+            return #"""
+            {"schemaVersion":1,"eventType":"agent_run","kind":"agent_run","eventId":"event-\#(id)",
+             "sequence":\#(id),"sourceSequence":\#(id),"occurredAt":\#(id * 1000),"redaction":"metadata_only",
+             "actor":{"type":"agent","id":"beta"},"agentId":"beta","sessionKey":"agent:beta:main",
+             "runId":"run-\#(id)","action":"agent.run.\#(action)","status":"\#(status)"}
+            """#
+        }
+        try await self.withGateway(reply: { _ in "[]" }, auditReply: { params in
+            #expect(params.kind?.value as? String == "agent_run")
+            #expect(params.agentid == nil)
+            #expect(params.limit == 40)
+            if let cursor = params.cursor {
+                #expect(cursor == "older")
+                return #"{"events":[\#(event(2)),\#(event(1))]}"#
+            }
+            return #"{"events":[\#(event(3, started: true)),\#(event(2))],"nextCursor":"older"}"#
+        }) { app, _ in
+            let history = HomeRunHistory()
+            await history.load(app: app)
+            #expect(history.runs?.map(\.eventid) == ["event-2"])
+            await history.load(app: app, older: true)
+            await history.load(app: app)
+            #expect(history.nextCursor == nil)
+            let runs = try #require(history.runs)
+            #expect(runs.map(\.eventid) == ["event-2", "event-1"])
+            var row = OpenClawChatSessionEntry(key: "agent:beta:main")
+            row.lastRunId = "run-2"
+            row.activitySummary = .init(state: "current", text: "Latest recap.")
+            let items = HomeActivity.timeline(runs, sessions: [row], jobs: [], app: app)
+            #expect(items.map(\.date.timeIntervalSince1970) == [2, 1])
+            #expect(items.map(\.recap) == ["Latest recap.", nil])
+            row.incognito = true
+            #expect(HomeActivity.timeline(runs, sessions: [row], jobs: [], app: app).isEmpty)
+        }
+    }
+
+    @Test func `unavailable audit history allows recent chat fallback`() async throws {
+        try await self.withGateway(reply: { _ in "[]" }) { app, _ in
+            let history = HomeRunHistory()
+            await history.load(app: app)
+            #expect(history.failed)
+            #expect(history.runs == nil)
+        }
+    }
+
     @Test func `activity uses the last activity time and only current summaries`() throws {
         var row = OpenClawChatSessionEntry(key: "agent:alpha:main")
         row.updatedAt = 9000
@@ -195,6 +256,65 @@ struct RootSidebarRosterLoadingTests {
         row.hasActiveSubagentRun = false
         row.incognito = true
         #expect(HomeActivity(row, waiting: []) == nil)
+    }
+
+    @Test func `home times only the active run with a valid start`() {
+        let now = Date(timeIntervalSince1970: 20)
+        var row = OpenClawChatSessionEntry(key: "agent:research:main")
+        row.hasActiveRun = true
+        row.updatedAt = 19000
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+        row.startedAt = 10000
+        #expect(HomeActivity.runStart(for: row, now: now) == Date(timeIntervalSince1970: 10))
+        row.endedAt = 12000
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+        row.startedAt = 21000
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+        row.startedAt = 15000
+        row.hasActiveRun = false
+        row.hasActiveSubagentRun = true
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+    }
+
+    @Test func `home receives live progress for other agents without reloading sessions`() async throws {
+        let run = Mutex("launch")
+        try await self.withGateway(reply: { _ in
+            let id = run.withLock { $0 }
+            return #"""
+            {"sessions":[{"key":"agent:research:main","agentId":"research","hasActiveRun":true,"activeRunIds":["\#(id)"]}]}
+            """#
+        }) { app, requests in
+            app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
+            let model = RootSidebarModel()
+            let (snapshots, updates) = AsyncStream<HomeSessions>.makeStream()
+            var iterator = snapshots.makeAsyncIterator()
+            let watch = Task {
+                await model.observeHomeSessions(appModel: app) { updates.yield($0) }
+            }
+            defer { watch.cancel() }
+            _ = await iterator.next()
+            let digest = SessionObserverDigest(
+                sessionkey: "agent:research:main",
+                runid: "launch",
+                revision: 2,
+                updatedat: 500,
+                headline: "Checking the calendar",
+                health: .onTrack)
+            let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(digest))
+            _ = await model.handleSessionEvent(EventFrame(
+                type: "event", event: "session.observer", payload: AnyCodable(payload)), appModel: app)
+            let live = await iterator.next()
+            #expect(live?.rows.first?.observerDigest?.headline == "Checking the calendar")
+            #expect(await requests.values.count == 1)
+            model.refreshHomeSessions()
+            let refreshed = await iterator.next()
+            #expect(refreshed?.rows.first?.observerDigest?.headline == "Checking the calendar")
+            run.withLock { $0 = "replacement" }
+            model.refreshHomeSessions()
+            let replaced = await iterator.next()
+            #expect(replaced?.rows.first?.observerDigest == nil)
+            #expect(app.chatAgentId == "alpha")
+        }
     }
 
     @Test func `home follows other agent without changing focus`() async throws {
@@ -438,6 +558,7 @@ struct RootSidebarRosterLoadingTests {
     private func withGateway(
         reply: @escaping @Sendable (Int) async -> String,
         cronReplies: [String] = [],
+        auditReply: (@Sendable (AuditActivityListParams) -> String)? = nil,
         searchReply: (@Sendable (String) async -> String)? = nil,
         subscribeEvent: String? = nil,
         listError: String? = nil,
@@ -453,6 +574,8 @@ struct RootSidebarRosterLoadingTests {
                     let id = try #require(GatewayWebSocketTestSupport.requestID(from: message))
                     let payload = if method == "cron.list" {
                         await requests.nextCronReply()
+                    } else if method == "audit.activity.list", let auditReply {
+                        try auditReply(Requests.auditParams(message))
                     } else if method == "usage.cost" {
                         #"{"daily":[],"totals":{"totalCost":1}}"#
                     } else {
