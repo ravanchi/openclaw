@@ -129,7 +129,6 @@ struct SidebarGatewayPresentation {
 }
 
 struct SidebarGatewayPicker: View {
-    var showsName = false
     let presentation: SidebarGatewayPresentation
     let fallbackName: String
     let isSwitching: Bool
@@ -171,22 +170,11 @@ struct SidebarGatewayPicker: View {
         return self.presentation.focusedEntry.map(self.presentation.registry.compactName) ?? self.fallbackName
     }
 
-    @ViewBuilder private var controlLabel: some View {
+    private var controlLabel: some View {
         // Each state has its own mark, told apart by shape as well as color: a green dot when online,
         // a spinner while connecting, a slashed antenna when offline, a warning badge on an error.
         let state = self.presentation.entries.isEmpty ? GatewayDisplayState.connected : self.presentation.state
-        if self.showsName {
-            HStack(spacing: 10) {
-                self.connectionMark(state: state)
-                Text(verbatim: self.controlName)
-                    .font(SettingsType.label)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        } else {
-            self.connectionMark(state: state)
-                .rootSidebarGlassCircle()
-        }
+        return self.connectionMark(state: state).rootSidebarGlassCircle()
     }
 
     private func connectionMark(state: GatewayDisplayState) -> some View {
@@ -294,7 +282,6 @@ private struct SidebarConnectionMenu: UIViewRepresentable {
 }
 
 struct RootSidebarGatewayControl: View {
-    var showsName = false
     @Environment(NodeAppModel.self) private var appModel
     @Environment(GatewayConnectionController.self) private var gatewayController
     private static let logger = Logger(subsystem: "ai.openclawfoundation.app", category: "GatewayPicker")
@@ -307,7 +294,6 @@ struct RootSidebarGatewayControl: View {
     var body: some View {
         let status = GatewayStatusBuilder.source(for: self.appModel.connection.node, appModel: self.appModel)
         SidebarGatewayPicker(
-            showsName: self.showsName,
             presentation: SidebarGatewayPresentation(
                 registry: self.registry,
                 connectionID: self.appModel.activeGatewayConnectConfig?.effectiveStableID,

@@ -127,6 +127,7 @@ extension NodeAppModel {
         limit: Int,
         offset: Int = 0,
         search: String? = nil,
+        includeActivitySummary: Bool = false,
         archived: Bool = false) async throws -> OpenClawChatSessionsListResponse
     {
         let base = OpenClawChatGatewayRequests.sessionsList(
@@ -138,6 +139,7 @@ extension NodeAppModel {
         // ui/src/lib/sessions/session-list-query.ts:54: lists ask for titles derived from the first message.
         var params = base.params
         params["includeDerivedTitles"] = AnyCodable(true)
+        if includeActivitySummary { params["includeActivitySummary"] = AnyCodable(true) }
         if limit > 1 { params["ifRowsRevision"] = AnyCodable("") }
         func requestPage(_ params: [String: AnyCodable]) async throws -> OpenClawChatSessionsListResponse {
             try await self.operatorSession.request(
@@ -147,25 +149,22 @@ extension NodeAppModel {
                 ifCurrentRoute: route,
                 as: OpenClawChatSessionsListResponse.self)
         }
-        let response: Result<OpenClawChatSessionsListResponse, Error>
-        do {
+        while true {
             do {
-                response = try await .success(requestPage(params))
-            } catch let error as GatewayResponseError where
-                params["ifRowsRevision"] != nil && error.method == "sessions.list" &&
-                error.code == "INVALID_REQUEST" &&
-                error.message == "invalid sessions.list params: at root: unexpected property 'ifRowsRevision'"
-            {
-                params.removeValue(forKey: "ifRowsRevision")
-                response = try await .success(requestPage(params))
+                let response = try await requestPage(params)
+                guard await self.operatorSession.currentRoute() == route else { throw CancellationError() }
+                return response
+            } catch {
+                guard await self.operatorSession.currentRoute() == route else { throw CancellationError() }
+                guard let rejection = error as? GatewayResponseError,
+                      rejection.method == base.method, rejection.code == "INVALID_REQUEST",
+                      let key = ["includeActivitySummary", "ifRowsRevision"].first(where: {
+                          params[$0] != nil &&
+                              rejection.message == "invalid sessions.list params: at root: unexpected property '\($0)'"
+                      }) else { throw error }
+                params.removeValue(forKey: key)
             }
-        } catch {
-            response = .failure(error)
         }
-        guard await self.operatorSession.currentRoute() == route else {
-            throw CancellationError()
-        }
-        return try response.get()
     }
 
     func loadChatSessionRoster(
@@ -209,7 +208,12 @@ extension NodeAppModel {
                 // reconnects and gateway switches must never splice two rosters.
                 snapshot = try await ChatSessionRosterSnapshot.collect { offset in
                     try await self.loadChatSessionRosterPage(
-                        route: route, agentID: sourceAgentID, limit: limit, offset: offset, archived: archived)
+                        route: route,
+                        agentID: sourceAgentID,
+                        limit: limit,
+                        offset: offset,
+                        includeActivitySummary: allAgents,
+                        archived: archived)
                 }
                 guard GatewayStableIdentifier.matches(self.chatTranscriptCacheGatewayID, sourceGatewayID),
                       authority == self.operatorAuthorityGeneration,
@@ -352,10 +356,22 @@ final class RootSidebarModel {
 
     private var cronAuthority: UInt64?
 
-    func failedHomeJobs(appModel: NodeAppModel) -> [CronJob] {
+    private func homeJobs(appModel: NodeAppModel) -> [CronJob] {
         guard self.cronAuthority == appModel.operatorAuthorityGeneration,
-              appModel.isOperatorGatewayConnected else { return [] }
-        return self.cronJobs.filter { Self.isFailedCronJob($0) }
+              appModel.isOperatorGatewayConnected || appModel.isScreenshotFixtureModeEnabled else { return [] }
+        return self.cronJobs
+    }
+
+    func failedHomeJobs(appModel: NodeAppModel) -> [CronJob] {
+        self.homeJobs(appModel: appModel).filter { Self.isFailedCronJob($0) }
+    }
+
+    func upcomingHomeJobs(appModel: NodeAppModel, now: Date = .now) -> [(job: CronJob, nextRun: Date)] {
+        self.homeJobs(appModel: appModel).compactMap { job -> (job: CronJob, nextRun: Date)? in
+            guard job.enabled, let ms = job.nextrunatms else { return nil }
+            let nextRun = Date(timeIntervalSince1970: Double(ms) / 1000)
+            return nextRun > now ? (job, nextRun) : nil
+        }.sorted { $0.nextRun < $1.nextRun }
     }
 
     var failedCronJobCount: Int {
@@ -1070,6 +1086,9 @@ final class RootSidebarModel {
     }
 
     private func loadCronJobs(appModel: NodeAppModel) async -> [CronJob]? {
+        if appModel.isScreenshotFixtureModeEnabled {
+            return ScreenshotFixtureMode.homeAutomations
+        }
         guard appModel.isOperatorGatewayConnected else { return nil }
         let snapshot = await CronJobsListLite.collect(maximumPageCount: 5, maximumJobCount: 1000) { offset in
             let paramsJSON = "{\"includeDisabled\":true,\"limit\":200,\"offset\":\(offset)," +

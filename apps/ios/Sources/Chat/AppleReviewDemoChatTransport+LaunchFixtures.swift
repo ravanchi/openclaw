@@ -563,6 +563,10 @@ extension ScreenshotFixtureMode {
             fixtureSession("notes", "Interview notes") {
                 $0.key = "agent:research:notes"
                 $0.agentId = "research"
+                $0.status = "done"
+                $0.activitySummary = .init(
+                    state: "current",
+                    text: "Compared five interviews and identified three ways to simplify onboarding.")
             },
             fixtureSession(
                 "rows-spinner",
@@ -571,6 +575,7 @@ extension ScreenshotFixtureMode {
             fixtureSession("rows-approval-plain", "Rotate the staging keys"),
             fixtureSession("rows-screens", "Map the OpenClaw screens") {
                 $0.status = "timeout"
+                $0.activitySummary = .init(state: "stale", text: "An earlier map is ready.")
                 $0.unread = true
                 $0.lastRunError = "Request timed out before a response was generated. Please try again, " +
                     "or increase `agents.defaults.timeoutSeconds` in your config."

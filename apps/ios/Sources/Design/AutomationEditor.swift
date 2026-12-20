@@ -11,6 +11,7 @@ struct AutomationEditor: View {
     @State private var draft: AutomationFormDraft
     @State private var expanded: Component?
     @State private var saving = false
+    @AppStorage("automations.didIntroduceScheduling") private var introduced = false
     @State private var discard = false
     @State private var errorText: String?
     @Environment(\.dismiss) private var dismiss
@@ -218,6 +219,7 @@ struct AutomationEditor: View {
                 AutomationGateway.Definition.self,
                 self.job == nil ? "cron.add" : "cron.update",
                 params)
+            if self.job == nil { self.introduced = true }
             self.saved(result)
             self.finish()
         } catch { self.errorText = error.localizedDescription }

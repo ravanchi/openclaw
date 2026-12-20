@@ -165,30 +165,36 @@ Tap the reaction pill to toggle yours, or choose **Add Reaction** from the long-
 
 ## Sessions
 
-On iPhone, **Home** shows your agents and recent chats. Pull down to refresh. Under **Needs attention**, tap to review structured questions, approval requests, or enabled automations whose latest run failed.
+On iPhone Home, **Upcoming** lists the next three scheduled tasks across agents. Tap one for details or **Show more** to expand. **Needs attention** lists structured questions, approvals, and failed automations.
 
-While connected, **My agents** and **Currently working** show live activity across agents. Tap a chat to open it or an agent to open its main chat.
+While connected, **Currently working** shows live tasks. Tap a task for its chat or an agent under **My agents** for its main chat.
 
-To add an agent, tap **+ Create** beside **My agents**. Enter a name and optionally choose an emoji and model. Tap **Create agent** to finish setup in chat. This requires Gateway administrator access.
+Tap **Home → +** for **New Chat**, **New Automation**, or **New Agent**. Chats and automations use the active agent. Creating automations and agents requires Gateway administrator access.
 
-Tap an icon or slide across the bottom bar to switch tabs. The middle icon is the active agent's avatar. When you're already in chat, tap the avatar again to focus the collapsed message field. The grid on the right opens **More**, where you can open pages or pin them to **Home**.
+For **New Agent**, enter a name, optionally choose an emoji and model, then tap **Create agent**.
 
-If you have multiple agents, hold the avatar to switch agents. You can also hold **Home** or **More** and slide onto the avatar. Slide up and release on a name, or lift your finger and tap a name. Choosing another agent opens its main chat. Tap outside the menu to cancel.
+Tap or slide to switch tabs. Retap the avatar to focus chat.
 
-Home shows the six most recently active chats across agents, newest first. The iPad sidebar lists up to 15 recent top-level chats plus pinned chats. Recent transcripts stay readable offline.
+Drag up to two icons from **More** onto the tab bar. When full, drop onto a custom tab to replace it. Hold a **More** icon to remove its tab or change Home pins.
 
-On iPhone, **All sessions** lists chats across your agents while connected. When you have multiple agents, each row shows the agent’s name. On iPad, **Sessions** lists chats for the selected agent. Both lists have **Active**, **Snoozed**, **Automations**, and **Archived** filters. Automation-created sessions appear only under **Automations** and in search. To archive the open chat, choose **Chat actions** (•••) → **Archive**.
+Hold the avatar or slide onto it from another tab. Release on a name or tap it to switch agents. Tap outside to cancel.
+
+**Activity** groups up to six recent chat updates by day, with current Gateway recaps when available. Tap to open a chat. Pull down to refresh.
+
+Swipe right from the left edge on iPhone or tap the chat sidebar button for the selected agent’s pins and up to 15 recent chats. Swipe left to close. Recent transcripts stay readable offline.
+
+On iPhone, tap **View all** in the sidebar or **All sessions** on Home for chats across agents while connected. Each row identifies the agent. On iPad, **Sessions** lists the selected agent’s chats. Both offer **Active**, **Snoozed**, **Automations**, and **Archived** filters. Automation chats appear only under **Automations** and in search. To archive a chat, choose **Chat actions** (•••) → **Archive**.
 
 Long-press a session for these actions:
 
 - **Snooze**: **In 1 hour**, **In 3 hours**, **This evening** (18:00 local, only when more than one hour away), **Tomorrow** (09:00 next day), or **Next week** (next Monday at 09:00, omitted on Sundays). A session wakes at its deadline, on a real inbound message, when a run completes, or with **Wake session**. Protected main sessions and archived sessions cannot be snoozed. Snooze only hides a session; it never stops runs or automations.
 - **Color**: red, blue, green, yellow, purple, orange, pink, or cyan. **Default** clears it.
 
-Open **Automations** from **More** on iPhone or the sidebar on iPad to create, edit, pause, run, or delete scheduled tasks for the selected agent. **Open in Dashboard** has advanced options such as delivery and event triggers.
+For the selected agent, use **More → Automations** on iPhone or **Automations** in the iPad sidebar to create, edit, pause, run, or delete tasks. **Open in Dashboard** offers delivery settings and event triggers.
 
 ## Settings
 
-Open **More** → **Settings** on iPhone or **Settings** in the iPad sidebar. **Appearance**, **Voice & Talk**, **Permissions**, **Accessories**, and **Keep screen awake** work without a Dashboard connection.
+On iPhone, open **More** for Gateway status (top left) and **Settings** (top right). On iPad, use the sidebar. **Appearance**, **Voice & Talk**, **Permissions**, **Accessories**, and **Keep screen awake** work without a Dashboard connection.
 
 - **Appearance**: **System** (default), **Light**, or **Dark**.
 - **Notifications**: alerts, **Live Activities**, and [Agent finished](#agent-finished-alerts).

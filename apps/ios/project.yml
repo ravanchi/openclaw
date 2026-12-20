@@ -168,6 +168,10 @@ targets:
         OpenClawBuildTimestamp: "$(OPENCLAW_BUILD_TIMESTAMP)"
         OpenClawAppGroupIdentifier: "$(OPENCLAW_ACTIVE_APP_GROUP_ID)"
         CFBundleVersion: "$(OPENCLAW_BUILD_VERSION)"
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: ai.openclaw.phone-tab
+            UTTypeConformsTo:
+              - public.data
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

@@ -15,6 +15,7 @@ struct RootSidebarRosterLoadingTests {
             let limit: Int
             let agentId: String?
             let includeAgentActivity: Bool?
+            let includeActivitySummary: Bool?
             let archived: Bool?
             let search: String?
             let includeDerivedTitles: Bool?
@@ -95,7 +96,40 @@ struct RootSidebarRosterLoadingTests {
         }
     }
 
-    @Test func `home loads later agents and their main chats without optional activity support`() async throws {
+    @Test func `home orders upcoming automations across agents and hides them on disconnect`() async throws {
+        func job(_ id: String, agent: String, next: Int?, enabled: Bool = true) -> String {
+            let timing = next.map { #","nextRunAtMs":\#($0)"# } ?? ""
+            return #"""
+            {"id":"\#(id)","name":"\#(id)","agentId":"\#(agent)","enabled":\#(enabled),
+             "createdAtMs":1,"updatedAtMs":1,"schedule":{"kind":"every","everyMs":60000},
+             "sessionTarget":"isolated","wakeMode":"now","payload":{"kind":"agentTurn"},"state":{}\#(timing)}
+            """#
+        }
+        let jobs = [
+            job("later", agent: "alpha", next: 3000),
+            job("paused", agent: "alpha", next: 1500, enabled: false),
+            job("past", agent: "beta", next: 500),
+            job("unscheduled", agent: "beta", next: nil),
+            job("sooner", agent: "beta", next: 2000),
+        ].joined(separator: ",")
+        try await self.withGateway(
+            reply: { Self.page(offset: $0, total: 1, archived: false) },
+            cronReplies: [#"{"jobs":[\#(jobs)],"hasMore":false}"#])
+        {
+            appModel, requests in
+            let model = RootSidebarModel()
+            await model.refresh(appModel: appModel)
+            let now = Date(timeIntervalSince1970: 1)
+            let upcoming = model.upcomingHomeJobs(appModel: appModel, now: now)
+            #expect(upcoming.map(\.job.id) == ["sooner", "later"])
+            #expect(upcoming.map(\.nextRun.timeIntervalSince1970) == [2, 3])
+            #expect(await requests.methods.filter { $0 == "cron.list" }.count == 1)
+            appModel.apply(.dropped, to: .operator, route: nil)
+            #expect(model.upcomingHomeJobs(appModel: appModel, now: now).isEmpty)
+        }
+    }
+
+    @Test func `home requests cached recaps on every page across agents`() async throws {
         try await self.withGateway(reply: { offset in
             if offset == 0 {
                 return #"""
@@ -106,7 +140,8 @@ struct RootSidebarRosterLoadingTests {
             return #"""
             {"sessions":[
               {"key":"agent:research:main","agentId":"research","kind":"direct","hasActiveRun":true},
-              {"key":"agent:research:notes","kind":"direct","updatedAt":500}
+              {"key":"agent:research:notes","kind":"direct","updatedAt":500,
+               "activitySummary":{"state":"current","text":"Compared the interviews.","updatedAt":501}}
             ],"totalCount":3,"hasMore":false}
             """#
         }) { app, requests in
@@ -114,12 +149,52 @@ struct RootSidebarRosterLoadingTests {
             let snapshot = try await app.loadHomeSessions()
             #expect(snapshot.rows.map(\.key) == ["agent:alpha:main", "agent:research:main", "agent:research:notes"])
             #expect(snapshot.workingAgents == ["research"])
+            #expect(snapshot.rows.last?.activitySummary?.text == "Compared the interviews.")
             #expect(!snapshot.partial)
             let reads = await requests.values
             #expect(reads.map(\.params.offset) == [0, 1])
             #expect(reads.allSatisfy { $0.params.agentId == nil && $0.params.includeAgentActivity == nil })
+            #expect(reads.allSatisfy { $0.params.includeActivitySummary == true })
             #expect(app.chatAgentId == "alpha")
         }
+    }
+
+    @Test func `home retains sessions on gateways without cached recaps`() async throws {
+        try await self.withGateway(
+            reply: { Self.page(offset: $0, total: 2) },
+            listError: "invalid sessions.list params: at root: unexpected property 'includeActivitySummary'")
+        { app, requests in
+            app.gatewayAgents = [.init(id: "alpha")]
+            let snapshot = try await app.loadHomeSessions()
+            #expect(snapshot.rows.count == 2)
+            let reads = await requests.values
+            #expect(reads.map(\.params.includeActivitySummary) == [true, nil])
+            #expect(reads.allSatisfy { $0.params.ifRowsRevision == "" })
+        }
+    }
+
+    @Test func `activity uses the last activity time and only current summaries`() throws {
+        var row = OpenClawChatSessionEntry(key: "agent:alpha:main")
+        row.updatedAt = 9000
+        row.lastActivityAt = 5000
+        row.activitySummary = .init(state: "current", text: "  Compared the interviews. ")
+        let entry = try #require(HomeActivity(row, waiting: []))
+        #expect(entry.date == Date(timeIntervalSince1970: 5))
+        #expect(entry.recap == "Compared the interviews.")
+        for state in ["stale", "updating", "unavailable"] {
+            row.activitySummary = .init(state: state, text: "Previous results.")
+            let fallback = try #require(HomeActivity(row, waiting: []))
+            #expect(fallback.recap == nil)
+        }
+        row.activitySummary = nil
+        row.lastActivityAt = nil
+        #expect(HomeActivity(row, waiting: [])?.date == Date(timeIntervalSince1970: 9))
+        #expect(HomeActivity(row, waiting: [row.key]) == nil)
+        row.hasActiveSubagentRun = true
+        #expect(HomeActivity(row, waiting: []) == nil)
+        row.hasActiveSubagentRun = false
+        row.incognito = true
+        #expect(HomeActivity(row, waiting: []) == nil)
     }
 
     @Test func `home follows other agent without changing focus`() async throws {
@@ -391,7 +466,9 @@ struct RootSidebarRosterLoadingTests {
                     return
                 }
                 let request = try await requests.record(message)
-                if let listError, request.params.ifRowsRevision != nil {
+                if let listError, listError.contains("includeActivitySummary")
+                    ? request.params.includeActivitySummary == true : request.params.ifRowsRevision != nil
+                {
                     socket.emitReceiveSuccess(.data(Data(
                         #"{"type":"res","id":"\#(request.id)","ok":false,"error":{"code":"INVALID_REQUEST","message":"\#(listError)"}}"#
                             .utf8)))

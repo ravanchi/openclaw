@@ -263,9 +263,12 @@ extension RootTabs {
     static func pinnedSidebarPages(from storage: String) -> [SidebarDestination] {
         let trimmed = storage.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return self.defaultPinnedSidebarPages }
-        if trimmed == "none" { return [] }
+        return self.sidebarPages(from: trimmed)
+    }
+
+    static func sidebarPages(from storage: String) -> [SidebarDestination] {
         var seen = Set<String>()
-        return trimmed.split(separator: ",").compactMap { raw in
+        return storage.split(separator: ",").compactMap { raw in
             let value = String(raw)
             guard seen.insert(value).inserted,
                   let destination = SidebarDestination(rawValue: value),
