@@ -8,9 +8,12 @@ import Foundation
 struct OpenClawActivityAttributes: ActivityAttributes {
     var agentName: String
     var sessionKey: String
+    var gatewayTag: String?
 
     struct ContentState: Codable, Hashable {
         enum Phase: String, CaseIterable, Codable, Hashable {
+            case sending
+            case accepted
             /// The turn started; no step or action yet.
             case thinking
             /// A plan step, a tool step or waiting for subagents.

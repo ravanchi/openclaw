@@ -237,7 +237,7 @@ OpenClawWorktreeRestoreTransport, ChatPRReaderTransport {
                     distinguishPreDispatchRouteChange: true)
             },
             requestHistoryWithReceipts: { sessionKey, agentID, runIDs in
-                try await self.outboxHistory(
+                try await self.historyWithReceipts(
                     sessionKey: sessionKey,
                     agentID: agentID,
                     cursor: nil,
@@ -641,7 +641,7 @@ OpenClawWorktreeRestoreTransport, ChatPRReaderTransport {
     {
         let route = cursor == nil ? nil : await self.gateway.currentRoute()
         if cursor != nil, route == nil { throw CancellationError() }
-        let payload = try await self.outboxHistory(
+        let payload = try await self.historyWithReceipts(
             sessionKey: sessionKey,
             agentID: nil,
             cursor: cursor,
@@ -652,7 +652,7 @@ OpenClawWorktreeRestoreTransport, ChatPRReaderTransport {
         return payload
     }
 
-    private func outboxHistory(
+    func historyWithReceipts(
         sessionKey: String,
         agentID: String?,
         cursor: String?,

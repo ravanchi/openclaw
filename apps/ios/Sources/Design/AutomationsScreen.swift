@@ -238,26 +238,15 @@ private struct AutomationList: View {
         self.busy = true
         defer { self.busy = false }
         do {
-            var params: AutomationGateway.Params = [
-                "compact": .init(true),
-                "includeDisabled": .init(true),
-                "limit": .init(100),
-                "offset": .init(offset),
-                "sortBy": .init("name"),
-                "sortDir": .init("asc"),
-            ]
-            if let agentID { params["agentId"] = .init(agentID) }
-            let page = try await self.gateway.read(AutomationGateway.Page.self, "cron.list", params)
-            guard !page.hasMore || (page.nextOffset ?? 0) > offset,
-                  offset == 0 || self.revision == page.snapshotRevision
-            else { self.nextOffset = nil
-                throw AutomationFormError.changed
-            }
+            let page = try await self.gateway.listPage(offset: offset, revision: self.revision, agentID: self.agentID)
             self.jobs = offset == 0 ? page.jobs : self.jobs + page.jobs
             if self.jobs.isEmpty, self.gateway.canManage, self.tools == nil { await self.loadTools() }
             self.revision = page.snapshotRevision
             self.nextOffset = page.hasMore ? page.nextOffset : nil
             self.errorText = nil
-        } catch { if !Task.isCancelled { self.errorText = error.localizedDescription } }
+        } catch {
+            if case AutomationFormError.changed = error { self.nextOffset = nil }
+            if !Task.isCancelled { self.errorText = error.localizedDescription }
+        }
     }
 }

@@ -147,7 +147,7 @@ extension OpenClawChatViewModel {
     }
 
     /// The visible answer, without reasoning or markup, flattened to one paragraph.
-    static func liveTurnReplyText(_ message: OpenClawChatMessage) -> String? {
+    public nonisolated static func liveTurnReplyText(_ message: OpenClawChatMessage) -> String? {
         let raw = message.content
             .filter { $0.type == nil || $0.type == "text" }
             .compactMap(\.text)

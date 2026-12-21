@@ -165,6 +165,16 @@ struct LiveActivityStateMapperTests {
         #expect(OpenClawActivityPresentation(state: legacy, isStale: true).compactMark == .offline)
     }
 
+    @Test func `unnamed sessions show the agent name instead of routing details`() {
+        let id = "bot-c7000000-0000-4000-8000-000000000000"
+        let key = "agent:\(id):main"
+        let identity = LiveActivityIdentity(agentName: "Ms.Claw", badge: "M", avatarFile: nil)
+        for title in [id, key, ChatSessionSidebarModel.displayName(forKey: key)] {
+            let turn = OpenClawChatLiveTurn(sessionKey: key, sessionTitle: title, isActive: true)
+            #expect(LiveActivityStateMapper.caption(turn: turn, identity: identity) == "Ms.Claw")
+        }
+    }
+
     @Test func `a turn without a step yet is thinking`() throws {
         let state = try #require(Self.state(Self.turn()))
         let presentation = OpenClawActivityPresentation(state: state)

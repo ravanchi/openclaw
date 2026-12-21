@@ -92,6 +92,7 @@ struct OpenClawActivityDots: View {
                     .fill(OpenClawActivityPalette.ink)
                     .frame(width: 4.5, height: 4.5)
                     .offset(y: self.lifted[index] ? -4.5 : 0)
+                    .transition(.scale.animation(.spring(duration: 0.35).delay(Double(index) * 0.1)))
             }
         }
         .onChange(of: self.wave) { _, _ in
@@ -170,6 +171,15 @@ struct OpenClawActivityIndicatorView: View {
     var body: some View {
         Group {
             switch self.indicator {
+            case .sending:
+                OpenClawActivityArc(spins: true)
+            case .dots:
+                OpenClawActivityDots()
+                    .scaleEffect(0.7)
+            case .accepted:
+                Image(systemName: "paperplane.fill")
+                    .font(OpenClawActivityType.symbol(size: 12, weight: .medium))
+                    .foregroundStyle(OpenClawActivityPalette.ink)
             case .arc:
                 OpenClawActivityArc(spins: self.spins)
             case .done:
@@ -219,6 +229,12 @@ struct OpenClawActivityMarkView: View {
     var body: some View {
         Group {
             switch self.mark {
+            case .sending:
+                OpenClawActivityArc(size: 18, spins: true)
+            case .accepted:
+                Image(systemName: "paperplane.fill")
+                    .font(OpenClawActivityType.symbol(size: 14, weight: .medium))
+                    .foregroundStyle(OpenClawActivityPalette.ink)
             case .dots:
                 OpenClawActivityDots(wave: self.wave, animates: self.animates)
             case .need:

@@ -125,17 +125,21 @@ struct OpenClawActivityStopWorkIntent: LiveActivityIntent {
 enum OpenClawActivityLink {
     static let host = "live-activity"
 
-    static func url(sessionKey: String) -> URL? {
+    static func url(for attributes: OpenClawActivityAttributes) -> URL? {
         var components = URLComponents()
         components.scheme = Bundle.main.object(forInfoDictionaryKey: "OpenClawURLScheme") as? String ?? "openclaw"
         components.host = self.host
-        components.queryItems = [URLQueryItem(name: "session", value: sessionKey)]
+        components.queryItems = [URLQueryItem(name: "session", value: attributes.sessionKey)]
+        if let tag = attributes.gatewayTag {
+            components.queryItems?.append(URLQueryItem(name: "gateway", value: tag))
+        }
         return components.url
     }
 
-    static func sessionKey(from url: URL) -> String? {
+    static func sessionKey(from url: URL, gatewayTag: String?) -> String? {
         guard url.host == self.host,
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.queryItems?.first(where: { $0.name == "gateway" })?.value == gatewayTag,
               let value = components.queryItems?.first(where: { $0.name == "session" })?.value?
                   .trimmingCharacters(in: .whitespacesAndNewlines),
                   !value.isEmpty

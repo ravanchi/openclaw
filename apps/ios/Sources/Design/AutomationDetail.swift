@@ -240,19 +240,7 @@ struct AutomationDetail: View {
 
     private func run(_ job: AutomationGateway.Definition) {
         self.perform {
-            let result = try await self.gateway.read(
-                AutomationGateway.RunResult.self,
-                "cron.run",
-                ["id": .init(job.id), "mode": .init("force")])
-            let feedback = if result.enqueued == true {
-                String(localized: "Run queued.")
-            } else if result.ran == true {
-                String(localized: "Run started.")
-            } else if result.reason == "already-running" {
-                String(localized: "This automation is already running.")
-            } else {
-                String(localized: "Run didn’t start.")
-            }
+            let feedback = try await self.gateway.runNow(id: job.id)
             self.message = feedback
             Task {
                 try? await Task.sleep(for: .seconds(3))

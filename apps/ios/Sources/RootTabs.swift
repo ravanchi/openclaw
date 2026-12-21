@@ -1,3 +1,4 @@
+import AppIntents
 import OpenClawChatUI
 import OpenClawKit
 import SwiftUI
@@ -46,6 +47,13 @@ struct RootTabs: View {
         let isAttachmentOwnerPinned: Bool
         let newChatRequestID: Int
         let authority: GatewayConnectConfig.ControlUIInputs?
+    }
+
+    private struct ShortcutRoster: Equatable {
+        let gatewayID: String?
+        let routingContract: String?
+        let entries: [IOSAgentAvatarRequest.Entry]
+        let identities: [String: IOSResolvedAgentIdentity]
     }
 
     @Environment(NodeAppModel.self) private var appModel
@@ -197,6 +205,11 @@ struct RootTabs: View {
             .task(id: self.appModel.agentAvatarRequest) {
                 await self.appModel.refreshAgentAvatars(self.appModel.agentAvatarRequest)
             }
+            .task(id: self.shortcutRoster) {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                OpenClawShortcuts.updateAppShortcutParameters()
+            }
             .task(id: self.chatOwnerTaskIdentity) {
                 await self.appModel.restoreChatSessionRoutingIdentityIfNeeded()
                 guard !Task.isCancelled else { return }
@@ -209,6 +222,14 @@ struct RootTabs: View {
             }
             // Pages that can't reach the Gateway, sheets included, offer the same recovery as the chat.
             .environment(\.gatewayPageRecovery, self.gatewayPageRecovery)
+    }
+
+    private var shortcutRoster: ShortcutRoster {
+        ShortcutRoster(
+            gatewayID: self.appModel.chatTranscriptCacheGatewayID,
+            routingContract: self.appModel.chatSessionRoutingContract,
+            entries: self.appModel.agentAvatarRequest.entries,
+            identities: self.appModel.agentIdentities)
     }
 
     private var chatOwnerTaskIdentity: ChatOwnerTaskIdentity {
@@ -1059,6 +1080,12 @@ extension RootTabs {
 
     private func handleOpenChatRequest(_ requestID: Int) {
         guard self.appModel.consumeOpenChatRequest(requestID) else { return }
+        if self.appModel.liveActivityChatRequestID == requestID {
+            self.presentedSheet = nil
+            self.showGatewayProblemDetails = false
+            self.pendingSearchTarget = nil
+            self.setSearchPresented(false)
+        }
         self.selectSidebarDestination(.chat)
     }
 

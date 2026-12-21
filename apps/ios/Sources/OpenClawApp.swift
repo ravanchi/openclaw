@@ -773,8 +773,8 @@ struct OpenClawApp: App {
                     })
                 .onOpenURL { url in
                     // A tap on the Live Activity opens the session it shows.
-                    if let sessionKey = OpenClawActivityLink.sessionKey(from: url) {
-                        self.appModel.openChat(sessionKey: sessionKey)
+                    if url.host == OpenClawActivityLink.host {
+                        self.appModel.openLiveActivityChat(url)
                         return
                     }
                     Task { await self.appModel.handleDeepLink(url: url) }

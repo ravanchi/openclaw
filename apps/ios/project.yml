@@ -69,6 +69,8 @@ targets:
       Release: Signing.xcconfig
     sources:
       - path: Sources
+      - path: ShareExtension/ShareGatewaySender.swift
+      - path: ShareExtension/ShareComposeState.swift
       # Live Activity type, shared with the widget so the Settings preview matches the island.
       - path: ActivityWidget/OpenClawActivityTypography.swift
       - path: Resources/Licenses

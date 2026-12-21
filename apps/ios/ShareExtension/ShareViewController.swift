@@ -3,20 +3,12 @@ import ImageIO
 import Intents
 import LinkPresentation
 import OpenClawKit
-import OpenClawProtocol
 import os
 import PDFKit
 import UIKit
 import UniformTypeIdentifiers
 
 final class ShareViewController: UIViewController {
-    private struct ShareAttachment: Codable {
-        var type: String
-        var mimeType: String
-        var fileName: String
-        var content: String
-    }
-
     /// Keeps the encoded payload with its preview so the compose card can show
     /// thumbnails without re-decoding base64 content.
     private struct LoadedAttachment {
@@ -270,45 +262,6 @@ final class ShareViewController: UIViewController {
         }
 
         let addressed = try self.extensionContext?.intent.map { try Self.addressedSuggestion($0, config: config) }
-        let gateway = GatewayNodeSession()
-        defer {
-            Task { await gateway.disconnect() }
-        }
-        try await gateway.connect(
-            url: url,
-            credentials: GatewayNodeSessionCredentials(
-                token: config.token,
-                password: config.password),
-            connectOptions: ShareGatewayRelaySettings.connectOptions(gatewayStableID: config.gatewayStableID),
-            sessionBox: ShareGatewayRelaySettings.webSocketSessionBox(
-                tlsFingerprintSHA256: config.tlsFingerprintSHA256,
-                requiresSystemTrust: config.basicProxyLogin != nil),
-            extraHeadersProvider: { try ShareGatewayRelaySettings.currentCustomHeaders(for: config) },
-            onConnected: {},
-            onDisconnected: { _ in },
-            onInvoke: { req in
-                BridgeInvokeResponse(
-                    id: req.id,
-                    ok: false,
-                    error: OpenClawNodeError(
-                        code: .invalidRequest,
-                        message: "share extension does not support node invoke"))
-            })
-
-        struct AgentRequestPayload: Codable {
-            var message: String
-            var sessionKey: String?
-            var thinking: String
-            var deliver: Bool
-            var attachments: [ShareAttachment]?
-            var receipt: Bool
-            var receiptText: String?
-            var to: String?
-            var channel: String?
-            var timeoutSeconds: Int?
-            var key: String?
-        }
-
         let deliveryChannel = config.deliveryChannel?.trimmingCharacters(in: .whitespacesAndNewlines)
         let deliveryTo = config.deliveryTo?.trimmingCharacters(in: .whitespacesAndNewlines)
         let canDeliverToRoute = ShareDestinationPlan.deliversToSavedRoute(
@@ -316,24 +269,13 @@ final class ShareViewController: UIViewController {
             routeSessionKey: config.sessionKey,
             isAddressed: addressed != nil) && (deliveryChannel?.isEmpty == false) && (deliveryTo?.isEmpty == false)
 
-        let params = AgentRequestPayload(
+        try await ShareGatewaySender.send(
+            config: config,
+            url: url,
             message: message,
             sessionKey: sessionKey,
-            thinking: "low",
-            deliver: canDeliverToRoute,
-            attachments: attachments.isEmpty ? nil : attachments,
-            receipt: canDeliverToRoute,
-            receiptText: canDeliverToRoute ? "Just received your iOS share + request, working on it." : nil,
-            to: canDeliverToRoute ? deliveryTo : nil,
-            channel: canDeliverToRoute ? deliveryChannel : nil,
-            timeoutSeconds: nil,
-            key: UUID().uuidString)
-        let data = try JSONEncoder().encode(params)
-        let json = String(bytes: data, encoding: .utf8)!
-        let eventData = try JSONEncoder().encode(NodeEventParams(event: "agent.request", payloadjson: json))
-        let nodeEventParams = String(bytes: eventData, encoding: .utf8)!
-        let result = try await gateway.request(method: "node.event", paramsJSON: nodeEventParams, timeoutSeconds: 25)
-        try ShareSendAdmissionError.requireAccepted(result)
+            attachments: attachments,
+            deliver: canDeliverToRoute)
         // Share suggestions point to the main chat, so only sends to that chat are donated to iOS.
         if let addressed {
             if sessionKey == addressed.contact.sessionKey { addressed.donate() }

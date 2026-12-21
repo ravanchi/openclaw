@@ -609,6 +609,7 @@ final class NodeAppModel {
     var gatewayDefaultAgentId: String?
     var gatewayAgents: [AgentSummary] = []
     var openChatRequestID: Int = 0
+    @ObservationIgnored private(set) var liveActivityChatRequestID: Int?
     @ObservationIgnored private var consumedOpenChatRequestID: Int = 0
     private(set) var pendingLiveVoiceStart = false
     var newChatRequestID: Int = 0
@@ -1827,6 +1828,13 @@ final class NodeAppModel {
             }
             await self.restartGatewaySessionsAfterForegroundStaleConnection()
         }
+    }
+
+    func prepareShortcutChatConnection(gatewayID: String) {
+        guard self.isBackgrounded, self.canAutoReconnect, self.operatorGatewayTask != nil,
+              GatewayStableIdentifier.matches(self.activeGatewayConnectConfig?.effectiveStableID, gatewayID)
+        else { return }
+        self.beginBackgroundConnectionGracePeriod()
     }
 
     private func beginBackgroundConnectionGracePeriod() {
@@ -3727,6 +3735,18 @@ extension NodeAppModel {
         self.openChat(sessionKey: self.mainSessionKey)
     }
 
+    func openLiveActivityChat(_ url: URL) {
+        let tag = LiveActivityPayload.gatewayTag(self.chatTranscriptCacheGatewayID)
+        guard let key = OpenClawActivityLink.sessionKey(from: url, gatewayTag: tag) else { return }
+        if let id = OpenClawChatSessionKey.agentID(from: key) ?? self.gatewayDefaultAgentId,
+           id != self.selectedOrDefaultAgentId
+        {
+            self.setSelectedAgentId(id)
+        }
+        self.openChat(sessionKey: key)
+        self.liveActivityChatRequestID = self.openChatRequestID
+    }
+
     func openHomeSession(_ session: OpenClawChatSessionEntry) {
         if let id = self.homeAgentID(for: session), id != self.chatAgentId {
             self.setSelectedAgentId(id)
@@ -3902,8 +3922,14 @@ extension NodeAppModel {
     }
 
     func chatAgentKnownName(for agentID: String) -> String? {
-        self.agentIdentityName(for: agentID) ?? self.displayAgents.first(where: { $0.id == agentID })?.name?
-            .trimmedNonEmpty
+        func displayName(_ value: String?) -> String? {
+            guard let name = value?.trimmedNonEmpty, name != agentID else { return nil }
+            return name
+        }
+        return displayName(self.agentIdentityName(for: agentID)) ??
+            displayName(self.gatewayAgents.first(where: { $0.id == agentID })?.name) ??
+            displayName(self.agentIdentityValue(for: agentID, key: "name")) ??
+            displayName(self.cachedAgentIdentities.agent(agentID)?.rosterName)
     }
 
     var chatAgentAvatarURL: String? {
@@ -5936,7 +5962,7 @@ extension NodeAppModel {
         return Array(sessions.prefix(limit))
     }
 
-    private static func shareAvatarData(_ image: UIImage) -> Data? {
+    static func shareAvatarData(_ image: UIImage) -> Data? {
         let side: CGFloat = 96
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1

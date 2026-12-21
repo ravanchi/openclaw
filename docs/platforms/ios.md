@@ -2,7 +2,7 @@
 summary: "iOS node app: connect to the Gateway, pairing, device capabilities, and troubleshooting"
 read_when:
   - Pairing or reconnecting the iOS node
-  - Starting live voice with Siri or Shortcuts
+  - Sending messages or starting live voice with Shortcuts
   - Using voice input and spoken replies on Apple Watch
   - Setting up standalone Apple Watch voice
   - Enabling or troubleshooting the direct Apple Watch node
@@ -227,11 +227,19 @@ A paired node can attach PDF, plain text, Markdown, HTML, CSV, or JSON files to 
 - Voice Wake and Talk mode are under **Settings → Voice & Talk**; use the inline Talk control in Chat for realtime voice. Voice Wake sends recognized commands to the active session.
 - OpenAI realtime Talk uses client-owned WebRTC when `talk.realtime.transport` is `webrtc`; an explicit `gateway-relay` configuration stays Gateway-owned. See [Talk mode](/nodes/talk).
 - Talk-capable iOS nodes advertise the `talk` capability and can declare `talk.ptt.start`, `talk.ptt.stop`, `talk.ptt.cancel`, and `talk.ptt.once`. The Gateway allows these by default for trusted Talk-capable nodes.
-- iOS may suspend background audio; treat voice features as best-effort when the app is not active.
+- iOS may suspend voice features in the background.
 
-### Start live voice with Siri or Shortcuts
+### Siri and Shortcuts
 
-After you [pair and connect](/platforms/ios#quick-start-pair-+-connect), choose **Start Live Voice** in **Shortcuts → Apps → OpenClaw**, or ask Siri: **"Start live voice with OpenClaw"**. It opens the current chat and starts Talk with your [Talk mode configuration](/nodes/talk). Allow microphone access, unlock if asked, and keep OpenClaw in the foreground while Talk starts. You can also assign it to **Settings → Action Button → Shortcut** or **Add to Home Screen**.
+[Connect](/platforms/ios#quick-start-pair-+-connect). Open **Shortcuts → Apps → OpenClaw**. Unlock if prompted.
+
+- **Ask Agent** silently returns **Reply** to Shortcuts.
+- Start **Ask with Follow-Ups** with “Ask [agent] in OpenClaw.” Finish with “Done.”
+- **Send Message** returns after acceptance. **Notifications → Live Activities** shows progress. Relays stop at **Message sent**.
+- **Run Automation** supports **Arrive** triggers and requires Gateway admin access.
+- **Start Live Voice** opens Chat. Allow microphone access. Stay until [Talk](/nodes/talk) starts.
+
+Use **Action Button → Shortcut** or **Add to Home Screen**.
 
 ## Apple Watch voice and chat
 

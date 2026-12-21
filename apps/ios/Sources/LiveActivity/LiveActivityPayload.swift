@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// ActivityKit limits the static attributes and dynamic content to 4 KB together.
@@ -7,8 +8,19 @@ enum LiveActivityPayload {
     static let byteBudget = 3968
     typealias State = OpenClawActivityAttributes.ContentState
 
-    static func attributes(agentName: String, sessionKey: String) -> OpenClawActivityAttributes {
-        OpenClawActivityAttributes(agentName: self.preview(agentName, bytes: 160), sessionKey: sessionKey)
+    static func gatewayTag(_ gatewayID: String?) -> String? {
+        gatewayID.map { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
+    }
+
+    static func attributes(
+        agentName: String,
+        sessionKey: String,
+        gatewayID: String? = nil) -> OpenClawActivityAttributes
+    {
+        OpenClawActivityAttributes(
+            agentName: self.preview(agentName, bytes: 160),
+            sessionKey: sessionKey,
+            gatewayTag: self.gatewayTag(gatewayID))
     }
 
     static func fit(_ state: State, attributes: OpenClawActivityAttributes) -> State? {

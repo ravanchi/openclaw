@@ -43,6 +43,18 @@ struct AutomationGateway {
         let snapshotRevision: String
     }
 
+    @MainActor func listPage(offset: Int, revision: String?, agentID: String? = nil) async throws -> Page {
+        var params: Params = [
+            "compact": .init(true), "includeDisabled": .init(true), "limit": .init(100),
+            "offset": .init(offset), "sortBy": .init("name"), "sortDir": .init("asc"),
+        ]
+        if let agentID { params["agentId"] = .init(agentID) }
+        let page = try await self.read(Page.self, "cron.list", params)
+        guard !page.hasMore || (page.nextOffset ?? 0) > offset,
+              offset == 0 || revision == page.snapshotRevision else { throw AutomationFormError.changed }
+        return page
+    }
+
     struct Definition: Decodable, Identifiable, Sendable {
         let id: String
         let name: String
@@ -107,16 +119,25 @@ struct AutomationGateway {
     }
 
     struct RemoveResult: Decodable, Sendable { let removed: Bool }
-    struct RunResult: Decodable, Sendable { let enqueued: Bool?
-        let ran: Bool?
-        let reason: String?
+    @MainActor func runNow(id: String) async throws -> String {
+        struct RunResult: Decodable, Sendable {
+            let enqueued: Bool?
+            let ran: Bool?
+            let reason: String?
+        }
+        let result = try await self.read(RunResult.self, "cron.run", ["id": .init(id), "mode": .init("force")])
+        if result.enqueued == true { return String(localized: "Run queued.") }
+        if result.ran == true { return String(localized: "Run started.") }
+        if result.reason == "already-running" { return String(localized: "This automation is already running.") }
+        throw AutomationFormError.notStarted
     }
 }
 
 enum AutomationFormError: LocalizedError {
-    case noRevision, changed, invalid, removed, pastDate
+    case noRevision, changed, invalid, removed, pastDate, notStarted
     var errorDescription: String? {
         switch self {
+        case .notStarted: String(localized: "Run didn’t start.")
         case .noRevision: String(localized: "Refresh this automation before making changes.")
         case .changed: String(localized: "The list changed. Try again to reload it.")
         case .removed: String(localized: "This automation changed or was deleted. Refresh to check.")

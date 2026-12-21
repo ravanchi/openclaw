@@ -135,7 +135,12 @@ struct LiveActivityTurnTracker: Equatable {
 /// Turns the app's live state into the activity's content. Pure, so every state is testable.
 enum LiveActivityStateMapper {
     static func caption(turn: OpenClawChatLiveTurn, identity: LiveActivityIdentity) -> String {
-        turn.sessionTitle?.trimmedNonEmpty ?? identity.agentName
+        guard let title = turn.sessionTitle?.trimmedNonEmpty,
+              title != turn.sessionKey,
+              title != OpenClawChatSessionKey.agentID(from: turn.sessionKey),
+              title != ChatSessionSidebarModel.displayName(forKey: turn.sessionKey)
+        else { return identity.agentName }
+        return title
     }
 
     static func state(

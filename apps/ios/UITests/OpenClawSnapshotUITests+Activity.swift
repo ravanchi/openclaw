@@ -2,6 +2,89 @@ import UIKit
 import XCTest
 
 extension OpenClawSnapshotUITests {
+    func testExpandedIslandAvatar() async throws {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone17,1",
+            "iPhone 16 Pro simulator layout")
+        let avatar = URL.temporaryDirectory.appendingPathComponent("island-fixture.png")
+        let size = CGSize(width: 96, height: 96)
+        let core = CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
+        let data = UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.systemTeal.setFill()
+            context.cgContext.fillEllipse(in: core)
+        }
+        try data.write(to: avatar)
+        let app = XCUIApplication()
+        self.app = app
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-ui-test-readiness",
+            "--openclaw-live-activity-fixture", "thinking",
+            "--openclaw-live-activity-avatar", avatar.path, "-liveActivities.enabled", "YES",
+        ]
+        app.launch()
+        let ready = self.readinessMarker(in: app)
+        if !ready.waitForExistence(timeout: 5) {
+            app.launch()
+            XCTAssertTrue(ready.waitForExistence(timeout: 12))
+        }
+        XCUIDevice.shared.press(.home)
+        try await Task.sleep(for: .seconds(2))
+        func checkAvatar(_ stage: String, diameter: CGFloat) throws {
+            let screenshot = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = "island-" + stage
+            attachment.lifetime = .keepAlways
+            self.add(attachment)
+
+            let screen = try XCTUnwrap(screenshot.image.cgImage)
+            let scale = CGFloat(screen.width) / springboard.frame.width
+            let bounds = CGRect(x: 0, y: 0, width: CGFloat(screen.width) / 2, height: 70 * scale)
+            let island = try XCTUnwrap(screen.cropping(to: bounds))
+            let context = try XCTUnwrap(CGContext(
+                data: nil,
+                width: island.width,
+                height: island.height,
+                bitsPerComponent: 8,
+                bytesPerRow: island.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.draw(island, in: bounds)
+            let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            let orange = stride(from: 0, to: context.bytesPerRow * island.height, by: 4).count { i in
+                pixels[i] > 210 && (85...185).contains(pixels[i + 1]) && pixels[i + 2] < 85
+            }
+            let radius = diameter * scale / 2
+            let expectedRim = CGFloat.pi * radius * radius * (1 - pow(core.width / size.width, 2))
+            XCTAssertGreaterThan(CGFloat(orange), expectedRim * 0.9, stage)
+        }
+        try checkAvatar("compact", diameter: 24)
+        let center = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 32))
+        center.press(forDuration: 0.85)
+        try checkAvatar("expanded", diameter: 28)
+    }
+
+    func testLiveActivityLinkOpensChatOverSettings() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-ui-test-readiness",
+            "--openclaw-initial-destination", "settings",
+        ]
+        let url = try XCTUnwrap(URL(string: "openclaw-debug://live-activity?session=agent:research:main"))
+        app.open(url)
+        let ready = app.descendants(matching: .any)["RootTabs.Ready"].firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 12))
+        let chat = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "ready:chat"), object: ready)
+        let opened = XCTWaiter.wait(for: [chat], timeout: 6)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "live-activity-chat"
+        capture.lifetime = .keepAlways
+        self.add(capture)
+        XCTAssertEqual(opened, .completed)
+    }
+
     private static let activityTarget = ScreenshotTarget(
         initialTab: "chat", initialDestination: "chat", name: "chat-activity-pills")
 

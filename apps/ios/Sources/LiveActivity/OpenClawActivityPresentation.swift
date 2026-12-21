@@ -5,6 +5,8 @@ import Foundation
 struct OpenClawActivityPresentation: Equatable {
     /// The status mark on the right of the compact island.
     enum Mark: Equatable {
+        case sending
+        case accepted
         /// Three dots: the agent is working.
         case dots
         /// Amber dot: the agent needs you.
@@ -20,6 +22,9 @@ struct OpenClawActivityPresentation: Equatable {
 
     /// The mark at the start of a line in the expanded island and on the Lock Screen.
     enum Indicator: Equatable {
+        case sending
+        case dots
+        case accepted
         /// The chat's progress arc: the current step.
         case arc
         /// A completed step.
@@ -97,6 +102,20 @@ struct OpenClawActivityPresentation: Equatable {
         self.actions = []
         self.call = nil
         switch state.phase {
+        case .sending, .accepted:
+            let sending = state.phase == .sending
+            self.compactMark = sending ? .sending : .accepted
+            self.minimalTone = nil
+            self.islandLines = [Line(
+                text: sending ? String(localized: "Sending message…") : String(localized: "Message sent"),
+                indicator: sending ? .sending : .accepted,
+                style: .current)]
+            self.lockLines = self.islandLines
+        case .working where state.line == nil && !state.inCall:
+            self.compactMark = .dots
+            self.minimalTone = nil
+            self.islandLines = [Line(text: String(localized: "Working…"), indicator: .dots, style: .current)]
+            self.lockLines = self.islandLines
         case .thinking, .working:
             self.compactMark = .dots
             self.minimalTone = nil
@@ -189,12 +208,12 @@ struct OpenClawActivityPresentation: Equatable {
         _ state: OpenClawActivityAttributes.ContentState) -> OpenClawActivityAttributes.ContentState
     {
         switch state.phase {
-        case .thinking, .working, .listening, .speaking, .muted, .question, .approval:
+        case .sending, .thinking, .working, .listening, .speaking, .muted, .question, .approval:
             var stale = state
             stale.phase = .offline
             stale.inCall = false
             return stale
-        case .finished, .failed, .offline:
+        case .accepted, .finished, .failed, .offline:
             return state
         }
     }

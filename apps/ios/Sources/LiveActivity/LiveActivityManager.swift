@@ -1,5 +1,6 @@
 @preconcurrency import ActivityKit
 import Foundation
+import OpenClawChatUI
 import OpenClawKit
 import os
 import UIKit
@@ -48,6 +49,8 @@ final class LiveActivityManager {
     private var pendingUpdate: (content: ActivityContent<OpenClawActivityAttributes.ContentState>, alert: Bool)?
     private var updateTask: Task<Void, Never>?
     private var terminalTask: Task<Void, Never>?
+    private var shortcutActivityID: String?
+    private var shortcutTask: Task<Void, Never>?
     private(set) var voiceSampleBuffer = LiveActivityVoiceSampleBuffer()
     private(set) var voiceSampleTask: Task<Void, Never>?
 
@@ -73,7 +76,9 @@ final class LiveActivityManager {
 
     func updateTurn(_ input: LiveActivityTurnInput?, contextChanged: Bool = false) {
         guard contextChanged || input != self.turn || !self.hasReceivedInput else { return }
-        if let terminal = self.tracker.terminal, terminal.sessionKey != input?.turn.sessionKey {
+        if self.shortcutActivityID == nil, let terminal = self.tracker.terminal,
+           terminal.sessionKey != input?.turn.sessionKey
+        {
             self.endCurrentActivity(reason: "session_changed", final: nil, dismissal: .immediate)
         }
         if input?.isBusy == true, self.turn?.isBusy != true {
@@ -130,7 +135,7 @@ final class LiveActivityManager {
         let previous = self.identity
         let agentChanged = self.identityAgentID != agentID
         if agentChanged {
-            if self.identityAgentID != nil {
+            if self.identityAgentID != nil, self.shortcutActivityID == nil {
                 self.endCurrentActivity(reason: "agent_changed", final: nil, dismissal: .immediate)
             }
             self.tracker = LiveActivityTurnTracker()
@@ -165,17 +170,18 @@ final class LiveActivityManager {
         self.tracker = LiveActivityTurnTracker()
         self.terminalTask?.cancel()
         self.terminalTask = nil
+        if self.shortcutActivityID != nil, reason == "background_idle" || reason == "gateway_loop_stopped" { return }
         guard let lastState else {
             self.endCurrentActivity(reason: reason, final: nil, dismissal: .immediate)
             return
         }
         switch lastState.phase {
-        case .finished, .failed:
+        case .accepted, .finished, .failed:
             self.endCurrentActivity(
                 reason: reason,
                 final: lastState,
                 dismissal: .after(.now.addingTimeInterval(self.lockScreenLinger)))
-        case .thinking, .working, .approval, .question, .offline:
+        case .sending, .thinking, .working, .approval, .question, .offline:
             guard reason == "background_idle" else {
                 self.endCurrentActivity(reason: reason, final: nil, dismissal: .immediate)
                 return
@@ -193,6 +199,129 @@ final class LiveActivityManager {
         }
     }
 
+    func beginShortcut(gatewayID: String, sessionKey: String) async -> String? {
+        guard self.isEnabled, ActivityAuthorizationInfo().areActivitiesEnabled,
+              let model = OpenClawAppModelRegistry.appModel else { return nil }
+        await model.restoreChatSessionRoutingIdentityIfNeeded()
+        guard self.isEnabled, self.voice == nil,
+              GatewayStableIdentifier.matches(model.chatTranscriptCacheGatewayID, gatewayID),
+              GatewayStableIdentifier.matches(GatewaySettingsStore.activeGatewayEntry()?.stableID, gatewayID)
+        else { return nil }
+        if self.turn?.isBusy == true, self.currentSessionKey == sessionKey,
+           self.currentActivity?.activityState == .active { return nil }
+        let agentID = OpenClawChatSessionKey.agentID(from: sessionKey) ?? model.gatewayDefaultAgentId ??
+            model.selectedAgentId ?? ""
+        let name = model.chatAgentDisplayName(for: agentID)
+        let agent = model.displayAgents.first { $0.id == agentID }
+        let badge = AgentIdentityPresentation.badge(
+            avatarText: agent?.identity?["emoji"]?.value as? String,
+            displayName: name)
+        let avatar = model.agentAvatarImage(for: agentID).flatMap { self.avatarStore.store($0, key: agentID) }
+        let attributes = LiveActivityPayload.attributes(agentName: name, sessionKey: sessionKey, gatewayID: gatewayID)
+        let state = OpenClawActivityAttributes.ContentState(
+            phase: .sending,
+            caption: name,
+            badge: badge,
+            avatarFile: avatar)
+        guard let bounded = LiveActivityPayload.fit(state, attributes: attributes) else { return nil }
+        self.endCurrentActivity(reason: "shortcut", final: nil, dismissal: .immediate)
+        self.tracker.dismissTerminal()
+        self.startActivity(state: bounded, attributes: attributes, staleDate: .now.addingTimeInterval(22))
+        self.shortcutActivityID = self.currentActivity?.id
+        return self.shortcutActivityID
+    }
+
+    func resolveShortcut(_ id: String?, result: Result<ShortcutChatRun?, ShareSendAdmissionError>) async {
+        guard let id, self.shortcutActivityID == id else { return }
+        let run: ShortcutChatRun?
+        switch result {
+        case let .success(tracked):
+            run = tracked
+            await self.updateShortcut(id, phase: .accepted)
+        case .failure(.rejected):
+            run = nil
+            await self.updateShortcut(id, phase: .failed)
+        case .failure(.unconfirmed):
+            run = nil
+            await self.updateShortcut(id, phase: .offline)
+        }
+        guard self.shortcutActivityID == id else { return }
+        let deadline = ContinuousClock.now + .seconds(10)
+        let background = UIApplication.shared.beginBackgroundTask(withName: "OpenClaw shortcut") {
+            Task { @MainActor in await self.finishShortcut(activityID: id) }
+        }
+        self.shortcutTask = Task {
+            defer {
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            }
+            if let run {
+                _ = await self.observeShortcut(id, run: run)
+            }
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            await self.finishShortcut(activityID: id)
+        }
+    }
+
+    func awaitShortcutReply(_ id: String?, run: ShortcutChatRun) async -> ShortcutChatRun.Outcome {
+        guard let id else { return await run.outcome() }
+        await self.updateShortcut(id, phase: .accepted)
+        let outcome = await self.observeShortcut(id, run: run)
+        await self.finishShortcut(activityID: id)
+        return outcome
+    }
+
+    private func observeShortcut(_ id: String, run: ShortcutChatRun) async -> ShortcutChatRun.Outcome {
+        let progress = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await self.updateShortcut(id, phase: .working)
+        }
+        let outcome = await run.outcome()
+        progress.cancel()
+        await progress.value
+        guard !Task.isCancelled else { return .unavailable }
+        switch outcome {
+        case let .completed(reply):
+            let preview = reply.flatMap(OpenClawChatViewModel.liveTurnReplyText)
+            await self.updateShortcut(id, phase: .finished, reply: preview)
+        case .failed:
+            await self.updateShortcut(id, phase: .failed)
+        case .unavailable:
+            await self.updateShortcut(id, phase: .offline)
+        }
+        return outcome
+    }
+
+    private func updateShortcut(
+        _ id: String,
+        phase: OpenClawActivityAttributes.ContentState.Phase,
+        reply: String? = nil) async
+    {
+        guard self.shortcutActivityID == id, let activity = self.currentActivity,
+              var state = self.currentState else { return }
+        state.phase = phase
+        state.stepID &+= 1
+        state.line = phase == .failed ? String(localized: "Message failed") : nil
+        state.reply = reply
+        if phase != .offline { state.updatedAt = .now }
+        guard let bounded = LiveActivityPayload.fit(state, attributes: activity.attributes) else { return }
+        self.currentState = bounded
+        let staleDate = phase == .working ? Date.now.addingTimeInterval(22) : nil
+        await activity.update(ActivityContent(state: bounded, staleDate: staleDate))
+    }
+
+    private func finishShortcut(activityID: String) async {
+        guard self.shortcutActivityID == activityID,
+              var state = self.currentState else { return }
+        if state.phase == .working { state.phase = .offline }
+        let ending = self.endCurrentActivity(
+            reason: "shortcut_finished",
+            final: state,
+            dismissal: .after(.now.addingTimeInterval(self.lockScreenLinger)))
+        await ending?.value
+    }
+
     // MARK: - Reconcile
 
     private func reconcile(reason: String) {
@@ -201,6 +330,13 @@ final class LiveActivityManager {
             return
         }
         guard self.hasReceivedInput else { return }
+        if self.shortcutActivityID != nil {
+            let sameChat = self.turn?.turn.sessionKey == self.currentSessionKey
+            guard self.voice != nil || (sameChat && self.turn?.isBusy == true) else { return }
+            self.shortcutTask?.cancel()
+            self.shortcutTask = nil
+            self.shortcutActivityID = nil
+        }
         let next = LiveActivityStateMapper.state(
             turn: self.turn,
             terminal: self.tracker.terminal,
@@ -215,14 +351,17 @@ final class LiveActivityManager {
         if let current = self.currentState {
             next.stepID = current.line == next.line ? current.stepID : current.stepID &+ 1
         }
-        let attributes = LiveActivityPayload.attributes(agentName: self.identity.agentName, sessionKey: sessionKey)
+        let attributes = LiveActivityPayload.attributes(
+            agentName: self.identity.agentName,
+            sessionKey: sessionKey,
+            gatewayID: OpenClawAppModelRegistry.appModel?.chatTranscriptCacheGatewayID)
         guard let bounded = LiveActivityPayload.fit(next, attributes: attributes) else {
             // Even the session link cannot fit. Do not leave an unrelated or obsolete activity behind.
             self.endCurrentActivity(reason: "payload_too_large", final: nil, dismissal: .immediate)
             return
         }
         if let activity = self.currentActivity, activity.activityState == .active || activity.activityState == .stale,
-           activity.attributes.agentName == attributes.agentName,
+           activity.attributes.gatewayTag == attributes.gatewayTag,
            activity.attributes.sessionKey == sessionKey
         {
             self.enqueueUpdate(activity: activity, state: bounded)
@@ -268,7 +407,11 @@ final class LiveActivityManager {
 
     // MARK: - ActivityKit
 
-    private func startActivity(state: OpenClawActivityAttributes.ContentState, attributes: OpenClawActivityAttributes) {
+    private func startActivity(
+        state: OpenClawActivityAttributes.ContentState,
+        attributes: OpenClawActivityAttributes,
+        staleDate: Date? = nil)
+    {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             self.logger.info("Live Activities disabled in iOS settings; skipping start")
             return
@@ -276,7 +419,7 @@ final class LiveActivityManager {
         do {
             let activity = try Activity.request(
                 attributes: attributes,
-                content: ActivityContent(state: state, staleDate: self.staleDate(for: state)),
+                content: ActivityContent(state: state, staleDate: staleDate ?? self.staleDate(for: state)),
                 pushType: nil)
             self.currentActivity = activity
             self.currentState = state
@@ -324,7 +467,7 @@ final class LiveActivityManager {
     }
 
     private func updateRenewal() {
-        guard self.producerCanRenew, self.isEnabled, self.currentActivity != nil,
+        guard self.shortcutActivityID == nil, self.producerCanRenew, self.isEnabled, self.currentActivity != nil,
               Self.renewedState(self.currentState, now: .now) != nil
         else {
             self.renewalTask?.cancel()
@@ -351,14 +494,14 @@ final class LiveActivityManager {
         case .thinking, .working, .listening, .speaking, .muted:
             state.updatedAt = now
             return state
-        case .offline, .approval, .question, .finished, .failed:
+        case .sending, .accepted, .offline, .approval, .question, .finished, .failed:
             return nil
         }
     }
 
     private func staleDate(for state: OpenClawActivityAttributes.ContentState) -> Date? {
         switch state.phase {
-        case .finished, .failed, .offline: nil
+        case .accepted, .finished, .failed, .offline: nil
         default: Date().addingTimeInterval(Self.staleAfter)
         }
     }
@@ -392,14 +535,18 @@ final class LiveActivityManager {
             sound: .default)
     }
 
+    @discardableResult
     private func endCurrentActivity(
         reason: String,
         final: OpenClawActivityAttributes.ContentState?,
-        dismissal: ActivityUIDismissalPolicy)
+        dismissal: ActivityUIDismissalPolicy) -> Task<Void, Never>?
     {
+        self.shortcutTask?.cancel()
+        self.shortcutTask = nil
+        self.shortcutActivityID = nil
         self.renewalTask?.cancel()
         self.renewalTask = nil
-        guard let activity = self.currentActivity else { return }
+        guard let activity = self.currentActivity else { return nil }
         self.updateTask?.cancel()
         self.updateTask = nil
         self.pendingUpdate = nil
@@ -408,7 +555,7 @@ final class LiveActivityManager {
         self.currentSessionKey = nil
         self.logger.info("ending live activity reason=\(reason, privacy: .public)")
         let content = final.map { ActivityContent(state: $0, staleDate: nil) }
-        Task { await activity.end(content, dismissalPolicy: dismissal) }
+        return Task { await activity.end(content, dismissalPolicy: dismissal) }
     }
 
     /// Ends every activity this app owns, including ones an earlier launch left behind.

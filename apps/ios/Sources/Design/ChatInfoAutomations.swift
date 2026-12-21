@@ -15,6 +15,8 @@ struct ChatInfoAutomation: Decodable, Identifiable, Sendable {
     let id: String
     let name: String
     var displayName: String?
+    var agentId: String?
+    var effectiveAgentId: String?
     let enabled: Bool
     var schedule: Schedule?
     var scheduleKind: String?

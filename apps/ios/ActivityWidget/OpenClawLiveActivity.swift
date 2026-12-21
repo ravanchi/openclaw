@@ -50,11 +50,13 @@ struct OpenClawLiveActivity: Widget {
                     dims: model.presentation.dimsAvatar,
                     tone: model.presentation.minimalTone)
             }
-            // The board's insets: 20 pt at the sides, 12 above the avatar, 18 below the last row.
-            // The system's larger defaults would push two rows of buttons past the 160 pt limit.
-            .contentMargins(.horizontal, 20, for: .expanded)
-            .contentMargins(.top, 12, for: .expanded)
-            .contentMargins(.bottom, 18, for: .expanded)
+            .contentMargins(.horizontal, 30, for: .expanded)
+            .contentMargins(.top, 18, for: .expanded)
+            .contentMargins(.bottom, 12, for: .expanded)
+            .contentMargins(.leading, 6, for: .compactLeading)
+            .contentMargins(.trailing, 12, for: .compactLeading)
+            .contentMargins(.leading, 12, for: .compactTrailing)
+            .contentMargins(.trailing, 6, for: .compactTrailing)
             .widgetURL(model.link)
             .keylineTint(model.presentation.minimalTone.map(OpenClawActivityPalette.tone))
         }
@@ -78,7 +80,7 @@ private struct Model {
         self.avatar = OpenClawActivityAvatarStore.image(named: context.state.avatarFile)
         self.badge = context.state.badge ?? Self.initials(context.attributes.agentName)
         self.samples = (context.state.voiceSamples ?? []).map { Double($0) / 255 }
-        self.link = OpenClawActivityLink.url(sessionKey: context.attributes.sessionKey)
+        self.link = OpenClawActivityLink.url(for: context.attributes)
     }
 
     private static func initials(_ name: String) -> String {
