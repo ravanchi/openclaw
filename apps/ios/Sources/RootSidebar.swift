@@ -6,7 +6,10 @@ struct RootSidebar: View {
     @Environment(NodeAppModel.self) private var appModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: RootSidebarModel
+    @State private var statusFilter = SessionStatusFilter()
     @State private var scrollAnchor = RootSidebarScrollAnchor()
+    @State private var scrollPosition = ScrollPosition()
+    @State private var sessionLimit = RootSidebar.recentSessionCap
     @State private var pullToSearch = RootSidebarPullTracker()
     @State private var shownChildren: [String: Int] = [:]
     @State private var presentedAttention: OpenClawChatAttentionPresentation?
@@ -25,14 +28,19 @@ struct RootSidebar: View {
     var sessionsOnly = false
 
     var body: some View {
-        let categories = self.sessionCategories
+        let roster = self.model.allAgentSessions(for: self.appModel)
+        let rows = self.statusFilter.scope == .archived
+            ? self.statusFilter.archived : roster?.rows ?? self.model.sessions
+        let filter = self.model.sidebarAgentFilter
+        let sessions = filter.map { id in rows.filter { self.appModel.homeAgentID(for: $0) == id } } ?? rows
         let familyScope = SidebarFamilyExpansion.scope(
             gatewayID: self.appModel.chatTranscriptCacheGatewayID,
             profileID: self.appModel.sidebarProfileID ?? self.appModel.sidebarOwner?.profileID)
         let rowPass = SessionRowPass(
             selectedSessionKey: resolvedSelectedSessionKey,
-            mainSessionKey: resolvedMainSessionKey,
-            categories: categories,
+            sessions: sessions,
+            roster: roster,
+            categories: self.appModel.sessionGroups.names(for: sessions),
             familyScope: familyScope,
             expandedParents: self.model.familyExpansion.parents(in: familyScope),
             approvals: self.appModel.pendingApprovalAttentionRequests)
@@ -51,6 +59,17 @@ struct RootSidebar: View {
             .modifier(RootSidebarAnchoredContent(anchor: self.scrollAnchor))
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .scrollPosition(self.$scrollPosition)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 0 &&
+                geometry.visibleRect.maxY >= geometry.contentSize.height - 160
+        } action: { _, nearEnd in
+            guard nearEnd, self.sessionsOnly, self.isSidebarVisible, !self.sessionsCollapsed,
+                  self.sessionLimit < sessions.count else { return }
+            self.sessionLimit += 20
+        }
+        .onChange(of: filter) { self.resetSessionList() }
+        .onChange(of: self.statusFilter.scope) { self.resetSessionList() }
         .modifier(RootSidebarPullToSearchTracking(tracker: self.pullToSearch, openSearch: self.openSearch))
         .safeAreaBar(edge: .top, spacing: 0) {
             self.agentHeader
@@ -60,18 +79,21 @@ struct RootSidebar: View {
             // Search opens full screen over the sidebar, so the footer never rides up with the keyboard.
             if self.sessionsOnly {
                 HStack {
-                    self.viewAllSessionsButton
-                        .fixedSize(horizontal: true, vertical: false)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                    Spacer(minLength: 0)
                     self.newChatButton
+                    Spacer(minLength: 0)
+                    self.searchButton
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, self.drawerFooterBottomInset)
+                .padding(.horizontal, OpenClawProMetric.pagePadding)
+                .padding(.top, 6)
+                .padding(.bottom, self.drawerFooterBottomInset + 8)
                 .accessibilityHidden(!self.isSidebarVisible)
             } else {
                 self.footer.padding(.bottom, self.drawerFooterBottomInset)
             }
+        }
+        .task(id: self.archiveScope) {
+            guard self.archiveScope != nil else { return }
+            await self.statusFilter.loadArchived(appModel: self.appModel, allAgents: true)
         }
         .task(id: self.appModel.chatViewModelIdentityID) {
             await self.appModel.sessionGroups.refresh(appModel: self.appModel)
@@ -85,6 +107,18 @@ struct RootSidebar: View {
         }
     }
 
+    private func resetSessionList() {
+        guard self.sessionsOnly else { return }
+        self.sessionLimit = Self.recentSessionCap
+        self.scrollPosition.scrollTo(edge: .top)
+    }
+
+    private var archiveScope: UInt64? {
+        guard self.sessionsOnly, self.isSidebarVisible, self.statusFilter.scope == .archived,
+              self.appModel.isOperatorGatewayConnected else { return nil }
+        return self.appModel.operatorAuthorityGeneration
+    }
+
     private var pinnedPages: [RootTabs.SidebarDestination] {
         RootTabs.pinnedSidebarPages(from: self.pinnedPagesStorage)
             .filter { $0 != .desktop || self.appModel.isDesktopObserveAvailable }
@@ -92,8 +126,8 @@ struct RootSidebar: View {
 
     private var agentHeader: some View {
         HStack(spacing: 8) {
-            if let selectedAgent = self.selectedAgent {
-                RootSidebarAgentIdentity(selectedAgent: selectedAgent)
+            if !self.appModel.displayAgents.isEmpty {
+                RootSidebarAgentIdentity(selection: self.$model.sidebarAgentFilter)
             } else {
                 Image("OpenClawHorizontal")
                     .resizable()
@@ -103,23 +137,24 @@ struct RootSidebar: View {
                     .accessibilityLabel(Text(verbatim: "OpenClaw"))
             }
             Spacer(minLength: 0)
-            self.headerIconButton(
-                systemName: "magnifyingglass",
-                label: String(localized: "Search"),
-                action: self.openSearch)
-                .modifier(RootSidebarPullIndicator(tracker: self.pullToSearch))
-                .accessibilityIdentifier("RootTabs.Sidebar.Search")
+            if self.sessionsOnly {
+                SessionStatusMenu(filter: self.statusFilter)
+                    .accessibilityIdentifier("RootTabs.Sidebar.StatusScope")
+            } else {
+                self.searchButton
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 
-    private var selectableAgents: [AgentSummary] {
-        self.appModel.displayAgents
-    }
-
-    private var selectedAgent: AgentSummary? {
-        self.selectableAgents.first(where: { $0.id == self.currentAgentID })
+    private var searchButton: some View {
+        self.headerIconButton(
+            systemName: "magnifyingglass",
+            label: String(localized: "Search"),
+            action: self.openSearch)
+            .modifier(RootSidebarPullIndicator(tracker: self.pullToSearch))
+            .accessibilityIdentifier("RootTabs.Sidebar.Search")
     }
 
     private var newChatButton: some View {
@@ -141,11 +176,11 @@ struct RootSidebar: View {
                     .frame(width: 44)
             }
             .frame(minHeight: 44)
-            .foregroundStyle(OpenClawSidebarPalette.textStrong)
+            .foregroundStyle(.white)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffect(.regular.tint(OpenClawSidebarPalette.accent).interactive(), in: Capsule())
         .disabled(!self.appModel.isOperatorGatewayConnected)
         .accessibilityLabel(String(localized: "New Chat"))
     }
@@ -164,18 +199,10 @@ struct RootSidebar: View {
         .accessibilityLabel(label)
     }
 
-    private var currentAgentID: String {
-        let selected = self.appModel.selectedAgentId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !selected.isEmpty {
-            return selected
-        }
-        // A cold start draws the sidebar before the routing identity restores the default agent.
-        return self.appModel.gatewayDefaultAgentId?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? self.appModel.cachedAgentIdentities.defaultAgentID ?? ""
-    }
-
     private func sessionArea(rowPass: SessionRowPass) -> some View {
-        let preparing = self.model.isPreparingDrawerSessions(appModel: self.appModel)
+        let preparing = self.statusFilter.scope != .archived && rowPass.roster == nil &&
+            (HomeSessions.Scope(self.appModel) != nil ||
+                self.model.isPreparingDrawerSessions(appModel: self.appModel))
         let reserveRows = preparing || (self.hasShownStartupSkeleton && self.appModel.isOperatorGatewayConnected)
         return ZStack(alignment: .topLeading) {
             if reserveRows {
@@ -202,12 +229,14 @@ struct RootSidebar: View {
     }
 
     private func drawerSessionSections(rowPass: SessionRowPass) -> some View {
-        let sessionSections = self.visibleSessionSections(categories: rowPass.categories)
+        let active = self.statusFilter.scope == .active
+        let sessionSections = active ? self.visibleSessionSections(rowPass) : []
         let sessionLayout = Self.sessionLayout(sessionSections)
-        let sidebarSessionKeys = Self.sessionKeys(in: sessionSections)
+        let actualSessionKeys = Set(rowPass.sessions.map(\.key))
+        let sidebarSessionKeys = active ? Self.sessionKeys(in: sessionSections) : actualSessionKeys
         let collapsedParents = sidebarSessionKeys.subtracting(rowPass.expandedParents)
-        let actualSessionKeys = Set(self.model.sessions.map(\.key))
-        let showsAllSessions = sidebarSessionKeys.intersection(actualSessionKeys).count >= 15
+        let showsAllSessions = !self.sessionsOnly && sidebarSessionKeys.intersection(actualSessionKeys).count >= Self
+            .recentSessionCap
         return VStack(alignment: .leading, spacing: 16) {
             if !sessionLayout.pinnedNodes.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -253,11 +282,21 @@ struct RootSidebar: View {
         rowPass: SessionRowPass) -> some View
     {
         let pendingOwner = self.isSidebarVisible ? self.model.pendingRosterOwner(appModel: self.appModel) : nil
+        let archived = self.statusFilter.scope == .archived
+        let loading = archived ? self.statusFilter.isLoadingArchived : rowPass.roster == nil && self.model.isRefreshing
+        let errorText = if archived {
+            self.statusFilter.archiveLoadFailed ? String(localized: "Couldn’t load sessions") : self.statusFilter
+                .partialLoadText
+        } else if let roster = rowPass.roster {
+            roster.partial ? String(localized: "Couldn’t load some sessions. Try again.") : nil
+        } else {
+            self.model.sessionErrorText
+        }
         return VStack(alignment: .leading, spacing: 4) {
             if let failure = self.appModel.sessionGroups.failure {
                 Text(verbatim: failure).font(OpenClawType.captionMedium).foregroundStyle(OpenClawBrand.warn)
             }
-            if let sessionErrorText = self.model.sessionErrorText {
+            if let sessionErrorText = errorText {
                 // The notice says "Try again", so the sidebar offers it: the same reload as the Sessions screen.
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: sessionErrorText)
@@ -265,7 +304,7 @@ struct RootSidebar: View {
                         .foregroundStyle(OpenClawBrand.warn)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
-                        Task { await self.model.refreshSessions(appModel: self.appModel) }
+                        Task { await self.refreshDrawer() }
                     } label: {
                         Text(String(localized: "Try again"))
                             .font(OpenClawType.captionSemiBold)
@@ -274,53 +313,84 @@ struct RootSidebar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(self.model.isRefreshing)
+                    .disabled(loading)
                     .accessibilityIdentifier("RootTabs.Sidebar.SessionsRetry")
                 }
                 .padding(.horizontal, 10)
             }
-            self.sessionSectionHeader(
-                String(localized: "Sessions"),
-                isCollapsed: self.$sessionsCollapsed,
-                id: "RootTabs.Sidebar.SessionsSection")
-                .overlay(alignment: .trailing) {
-                    if self.model.showsRefreshIndicator(for: pendingOwner) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.secondary)
-                            .padding(.trailing, 10)
-                            .allowsHitTesting(false)
-                            .accessibilityIdentifier("RootTabs.Sidebar.SessionsRefreshProgress")
-                    }
+            HStack(spacing: 0) {
+                self.sessionSectionHeader(
+                    self.statusFilter.scope.listTitle,
+                    isCollapsed: self.$sessionsCollapsed,
+                    id: "RootTabs.Sidebar.SessionsSection")
+                if self.model.showsRefreshIndicator(for: pendingOwner) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.secondary)
+                        .padding(.trailing, 10)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("RootTabs.Sidebar.SessionsRefreshProgress")
                 }
-                .task(id: pendingOwner) { await self.model.delayRefreshIndicator(for: pendingOwner) }
+            }
+            .task(id: pendingOwner) { await self.model.delayRefreshIndicator(for: pendingOwner) }
             if !self.sessionsCollapsed {
-                let rows = Self.sessionRows(
-                    in: sections,
-                    collapsedParents: collapsedParents,
-                    shownChildren: self.shownChildren)
-                if self.model.isRefreshing, self.model.sessions.isEmpty {
+                let rows = self.statusFilter.scope == .active
+                    ? Self.sessionRows(
+                        in: sections,
+                        limit: self.sessionLimit,
+                        collapsedParents: collapsedParents,
+                        shownChildren: self.shownChildren)
+                    : self.filteredRows(rowPass, collapsedParents: collapsedParents)
+                if loading, rowPass.sessions.isEmpty {
                     self.loadingSessionsRow
-                } else if rows.isEmpty, !hasPinnedSessions {
+                } else if rows.isEmpty, !hasPinnedSessions, errorText == nil {
                     // Offline, an empty list is the connection, not the absence of chats.
                     Text(self.appModel.isCommandSessionListAvailable
-                        ? String(localized: "No sessions")
+                        ? self.statusFilter.scope.emptyTitle
                         : String(localized: "Not connected"))
                         .font(OpenClawType.captionMedium)
                         .foregroundStyle(OpenClawSidebarPalette.muted)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .padding(.horizontal, 10)
                 } else {
-                    ForEach(rows) { row in
+                    let list = ForEach(rows) { row in
                         self.sessionTreeRow(row, rowPass: rowPass)
+                    }
+                    if self.sessionsOnly {
+                        LazyVStack(alignment: .leading, spacing: 4) { list }
+                    } else {
+                        list
                     }
                 }
 
-                if showsAllSessions, !self.sessionsOnly {
+                if showsAllSessions {
                     self.viewAllSessionsButton
                 }
             }
         }
+    }
+
+    private func filteredRows(_ pass: SessionRowPass, collapsedParents: Set<String>) -> [SessionFamilyRow] {
+        let sessions = pass.sessions.filter {
+            self.statusFilter.scope.includes($0, at: self.model.now) &&
+                CommandCenterTab.isListedChatSession(
+                    $0.key,
+                    mainSessionKey: self.appModel.homeMainKey(for: $0),
+                    defaultSessionKey: self.appModel.mainSessionKey)
+        }
+        let roots = SessionListGrouping.sections(
+            sessions,
+            knownCategories: [],
+            needsApproval: {
+                self.needsApproval($0.key, agentID: self.appModel.homeAgentID(for: $0), in: pass.approvals)
+            },
+            personalPins: self.appModel.displayedSidebarPins,
+            homeKeys: Set(sessions.map { self.appModel.homeMainKey(for: $0) }))
+            .flatMap(\.nodes)
+        return SessionFamilyRows.rows(
+            Array(roots.prefix(self.sessionLimit)),
+            collapsed: collapsedParents,
+            shownChildren: self.shownChildren)
     }
 
     private var viewAllSessionsButton: some View {
@@ -459,6 +529,7 @@ struct RootSidebar: View {
                 RootSidebarGatewayControl(fallbackName: self.gatewayName) {
                     self.selectSidebarDestination(.gateway)
                 }
+                .glassEffect(.regular.interactive(), in: Circle())
                 .background(isGatewaySelected ? OpenClawSidebarPalette.selection : Color.clear, in: RoundedRectangle(
                     cornerRadius: OpenClawProMetric.controlRadius,
                     style: .continuous))
@@ -493,20 +564,23 @@ struct RootSidebar: View {
             sessionRoutingContract: self.appModel.chatSessionRoutingContract)
     }
 
-    private func visibleSessionSections(categories: [String]) -> [ChatSessionSidebarModel.Section] {
-        self.model.sections(.init(
-            sessions: self.model.sessions,
+    private func visibleSessionSections(_ pass: SessionRowPass) -> [ChatSessionSidebarModel.Section] {
+        let filter = self.model.sidebarAgentFilter
+        let showSelection = filter == nil || filter == self.appModel.chatAgentId
+        return self.model.sections(.init(
+            sessions: pass.sessions,
             query: "",
-            currentSessionKey: self.appModel.chatSessionKey,
+            currentSessionKey: showSelection ? pass.selectedSessionKey : "",
             mainSessionKey: self.appModel.mainSessionKey,
-            activeAgentID: self.appModel.sidebarOwner?.agentID ?? self.appModel.chatAgentId,
-            groups: categories.enumerated().map { offset, name in
+            activeAgentID: filter,
+            groups: pass.categories.enumerated().map { offset, name in
                 OpenClawChatSessionGroup(name: name, position: offset)
             },
-            rosterIsComplete: self.model.isSessionRosterComplete,
+            rosterIsComplete: pass.roster.map { !$0.partial } ?? self.model.isSessionRosterComplete,
             sessionRoutingContract: self.appModel.chatSessionRoutingContract,
             now: self.model.now,
-            personalPins: self.appModel.displayedSidebarPins))
+            personalPins: self.appModel.displayedSidebarPins,
+            excludesMainSession: !self.sessionsOnly))
     }
 
     struct SessionLayout: Equatable {
@@ -525,10 +599,6 @@ struct RootSidebar: View {
             sections: remainingSections)
     }
 
-    private var sessionCategories: [String] {
-        self.appModel.sessionGroups.names(for: self.model.sessions)
-    }
-
     private static func sessionKeys(in sections: [ChatSessionSidebarModel.Section]) -> Set<String> {
         var keys = Set<String>()
         func collect(_ nodes: [ChatSessionSidebarModel.Node]) {
@@ -545,10 +615,11 @@ struct RootSidebar: View {
 
     static func sessionRows(
         in sections: [ChatSessionSidebarModel.Section],
+        limit: Int = RootSidebar.recentSessionCap,
         collapsedParents: Set<String>,
         shownChildren: [String: Int] = [:]) -> [SessionFamilyRow]
     {
-        let roots = ChatSessionSidebarModel.recentRoots(in: sections, limit: Self.recentSessionCap)
+        let roots = ChatSessionSidebarModel.recentRoots(in: sections, limit: limit)
         return SessionFamilyRows.rows(roots, collapsed: collapsedParents, shownChildren: shownChildren)
     }
 
@@ -557,7 +628,8 @@ struct RootSidebar: View {
     /// Value inputs are shared within one render pass, never retained across a state change.
     private struct SessionRowPass {
         let selectedSessionKey: String
-        let mainSessionKey: String
+        let sessions: [OpenClawChatSessionEntry]
+        let roster: HomeSessions?
         let categories: [String]
         let familyScope: String
         let expandedParents: Set<String>
@@ -611,17 +683,19 @@ struct RootSidebar: View {
     {
         let session = node.session
         let isSelected = session.key == rowPass.selectedSessionKey
+        let agentID = self.appModel.homeAgentID(for: session)
         return HStack(spacing: 0) {
             RootSidebarSessionButton(
                 session: session,
+                agentID: agentID,
+                showsAgent: self.model.sidebarAgentFilter == nil,
                 isSelected: isSelected,
-                mainSessionKey: rowPass.mainSessionKey,
+                mainSessionKey: self.appModel.homeMainKey(for: session),
                 categories: rowPass.categories,
                 isConnected: self.appModel.isOperatorGatewayConnected,
-                needsApproval: self.needsApproval(
-                    session.key, agentID: session.agentId ?? self.appModel.chatAgentId, in: rowPass.approvals),
+                needsApproval: self.needsApproval(session.key, agentID: agentID, in: rowPass.approvals),
                 open: self.selectSession,
-                refresh: { await self.model.refreshSessions(appModel: self.appModel) },
+                refresh: self.refreshDrawer,
                 fork: self.forkSession)
                 .equatable()
             self.questionBadge(for: session)
@@ -746,15 +820,27 @@ struct RootSidebar: View {
         return String(localized: "Connection")
     }
 
+    private func refreshDrawer() async {
+        if self.statusFilter.scope == .archived {
+            await self.statusFilter.loadArchived(appModel: self.appModel, allAgents: true)
+            return
+        }
+        self.model.refreshHomeSessions()
+        await self.model.refreshSessions(appModel: self.appModel)
+    }
+
     private func forkSession(_ session: OpenClawChatSessionEntry) {
         Task {
             do {
                 let key = try await self.appModel.makeChatTransport().forkSession(
                     parentKey: session.key,
                     fromLastCompleted: session.hasActiveRun == true)
+                if let id = self.appModel.homeAgentID(for: session), id != self.appModel.chatAgentId {
+                    self.appModel.setSelectedAgentId(id)
+                }
                 self.appModel.openChat(sessionKey: key)
                 self.selectSidebarDestination(.chat)
-                await self.model.refreshSessions(appModel: self.appModel)
+                await self.refreshDrawer()
             } catch {
                 self.appModel.toasts.post(.failure(
                     String(
@@ -773,58 +859,58 @@ struct RootSidebar: View {
 /// Session updates redraw the drawer and its attention badges, not the presented native menu.
 private struct RootSidebarAgentIdentity: View {
     @Environment(NodeAppModel.self) private var appModel
-    let selectedAgent: AgentSummary
+    @Binding var selection: String?
 
     var body: some View {
-        let selectedAgent = self.selectedAgent
         let agents = self.appModel.displayAgents
-        if agents.count > 1 {
-            Menu {
-                Picker(selection: Binding(
-                    get: { selectedAgent.id },
-                    set: { self.appModel.setSelectedAgentId($0) }))
-                {
-                    ForEach(agents, id: \.id) { agent in
-                        AgentMenuLabel(agent: agent)
-                            .font(OpenClawType.subheadSemiBold)
-                            .tag(agent.id)
-                    }
-                } label: {
-                    Text(String(localized: "Agent"))
+        let selected = agents.first { $0.id == self.selection }
+        let allAgents = String(localized: "All agents")
+        let title = selected.map { AgentIdentityPresentation.displayName(for: $0) } ?? allAgents
+        Menu {
+            Picker(selection: self.$selection) {
+                Label(allAgents, systemImage: "person.2.fill")
+                    .font(OpenClawType.subheadSemiBold)
+                    .tag(nil as String?)
+                ForEach(agents, id: \.id) { agent in
+                    AgentMenuLabel(agent: agent)
                         .font(OpenClawType.subheadSemiBold)
+                        .tag(Optional(agent.id))
                 }
-                .pickerStyle(.inline)
             } label: {
-                self.agentSelectorLabel(selectedAgent, showsPicker: true)
+                Text(String(localized: "Agent"))
+                    .font(OpenClawType.subheadSemiBold)
             }
-            .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("RootTabs.Sidebar.AgentSelector")
-            .accessibilityLabel(String(localized: "Agent"))
-            .accessibilityValue(AgentIdentityPresentation.displayName(for: selectedAgent))
-        } else {
-            self.agentSelectorLabel(selectedAgent, showsPicker: false)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("RootTabs.Sidebar.AgentIdentity")
-        }
-    }
-
-    private func agentSelectorLabel(_ agent: AgentSummary, showsPicker: Bool) -> some View {
-        HStack(spacing: 9) {
-            AgentAvatarBadge(agent: agent, size: 36)
-            Text(verbatim: AgentIdentityPresentation.displayName(for: agent))
-                .font(OpenClawType.subheadSemiBold(growingBelowDefaultBy: 2))
-                .foregroundStyle(OpenClawSidebarPalette.textStrong)
-                .lineLimit(1)
-            if showsPicker {
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 9) {
+                if let selected {
+                    AgentAvatarBadge(agent: selected, size: 36)
+                } else {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 36, height: 36)
+                        .background(OpenClawSidebarPalette.selection, in: Circle())
+                }
+                Text(verbatim: title)
+                    .font(OpenClawType.subheadSemiBold(growingBelowDefaultBy: 2))
+                    .foregroundStyle(OpenClawSidebarPalette.textStrong)
+                    .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(OpenClawSidebarPalette.muted)
                     .accessibilityHidden(true)
             }
+            .frame(minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("RootTabs.Sidebar.AgentSelector")
+        .accessibilityLabel(String(localized: "Agent"))
+        .accessibilityValue(title)
+        .onChange(of: agents.map(\.id), initial: true) { _, ids in
+            if let selection, !ids.contains(selection) { self.selection = nil }
+        }
     }
 }
 
@@ -833,11 +919,17 @@ struct RootSidebarPagesEditor: View {
     @Environment(NodeAppModel.self) private var appModel
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .footnote) private var tileWidth: CGFloat = 98
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("phone.moreOrder") private var moreOrder = ""
+    @GestureState private var holdingTile = false
     @AppStorage(RootTabs.pinnedSidebarPagesStorageKey) private var pinnedPagesStorage: String = ""
 
     let onSelect: (RootTabs.SidebarDestination) -> Void
     var presentedAsSheet = true
     var phoneLayout: Binding<PhoneTabLayout>?
+    var tabEditor: PhoneTabEditor?
+    var headerSidebarAction: OpenClawSidebarHeaderAction?
 
     private var pinnedPages: [RootTabs.SidebarDestination] {
         RootTabs.pinnedSidebarPages(from: self.pinnedPagesStorage)
@@ -848,8 +940,8 @@ struct RootSidebarPagesEditor: View {
     }
 
     var body: some View {
-        if let phoneLayout {
-            self.pageGrid(layout: phoneLayout)
+        if let phoneLayout, let tabEditor {
+            self.pageGrid(layout: phoneLayout, editor: tabEditor)
                 .tint(.primary)
         } else if self.presentedAsSheet {
             NavigationStack {
@@ -885,46 +977,98 @@ struct RootSidebarPagesEditor: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func pageGrid(layout: Binding<PhoneTabLayout>) -> some View {
-        ScrollView {
+    private var orderedPages: [RootTabs.SidebarDestination] {
+        let saved = RootTabs.sidebarPages(from: self.moreOrder)
+        return saved + RootTabs.pinnableSidebarPages.filter { !saved.contains($0) }
+    }
+
+    private func pageGrid(layout: Binding<PhoneTabLayout>, editor: PhoneTabEditor) -> some View {
+        let editing = editor.editing
+        let order = self.orderedPages
+        let available = self.pages
+        let tabs = layout.wrappedValue.pages
+        let pages = order.filter { $0 != .sessions && available.contains($0) && !tabs.contains($0) }
+        let displayed = (editor.order ?? pages).filter { editor.proposedTabs == nil || editor.page != $0 }
+        return ScrollView {
             let column = GridItem(.adaptive(minimum: self.tileWidth), spacing: 12, alignment: .top)
             LazyVGrid(columns: [column], spacing: 28) {
-                ForEach(self.pages) { destination in
-                    self.pageTile(destination, layout: layout)
+                ForEach(displayed) { destination in
+                    self.pageTile(destination, layout: layout, editor: editor)
+                        .opacity(editor.page == destination ? 0 : 1)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                            editor.frames[destination] = $0
+                        }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 24)
+            .animation(self.reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: displayed)
         }
+        .scrollDisabled(self.holdingTile)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: editing ? 0.1 : 0.28)
+                .sequenced(before: DragGesture(minimumDistance: editing ? 4 : 12, coordinateSpace: .global))
+                .updating(self.$holdingTile) { value, holding, _ in
+                    if case .second(true, _) = value { holding = true }
+                }
+                .onChanged { value in
+                    guard case let .second(true, drag?) = value else { return }
+                    editor.move(drag, pages: pages, layout: layout.wrappedValue, rtl: self.direction == .rightToLeft)
+                }
+                .onEnded { _ in
+                    editor.finish(
+                        layout: layout, savedOrder: self.$moreOrder, allPages: order, reduceMotion: self.reduceMotion)
+                })
+        .onChange(of: self.holdingTile) { _, holding in
+            if !holding, !editor.settling { editor.cancel() }
+        }
+        .onDisappear {
+            editor.cancel()
+            editor.editing = false
+        }
+        .sensoryFeedback(.selection, trigger: displayed) { _, _ in self.holdingTile }
         .background(OpenClawBrand.canvas)
-        .navigationTitle(String(localized: "More"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                RootSidebarGatewayControl(fallbackName: RootSidebar.gatewayName(
-                    serverName: self.appModel.gatewayServerName,
-                    remoteAddress: self.appModel.gatewayRemoteAddress))
-                {
-                    self.onSelect(.gateway)
+            if editing {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        editor.cancel()
+                        editor.editing = false
+                    }
+                    .tint(Color(uiColor: OpenClawBrand.uiInfo))
                 }
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .topBarTrailing) {
-                let settings = RootTabs.SidebarDestination.settings
-                Button(settings.sidebarTitle, systemImage: settings.systemImage) {
-                    self.onSelect(.settings)
+            } else {
+                if let headerSidebarAction {
+                    OpenClawSidebarToolbarItem(action: headerSidebarAction, placement: .topBarLeading)
                 }
-                .accessibilityIdentifier("RootTabs.Sidebar.Destination.settings")
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    RootSidebarGatewayControl(fallbackName: RootSidebar.gatewayName(
+                        serverName: self.appModel.gatewayServerName,
+                        remoteAddress: self.appModel.gatewayRemoteAddress))
+                    {
+                        self.onSelect(.gateway)
+                    }
+                    let settings = RootTabs.SidebarDestination.settings
+                    Button(settings.sidebarTitle, systemImage: settings.systemImage) {
+                        self.onSelect(.settings)
+                    }
+                    .accessibilityIdentifier("RootTabs.Sidebar.Destination.settings")
+                }
             }
         }
     }
 
-    private func pageTile(_ destination: RootTabs.SidebarDestination, layout: Binding<PhoneTabLayout>) -> some View {
+    @ViewBuilder
+    private func pageTile(
+        _ destination: RootTabs.SidebarDestination,
+        layout: Binding<PhoneTabLayout>,
+        editor: PhoneTabEditor) -> some View
+    {
         let pinned = self.pinnedPages.contains(destination)
         let action = pinned ? String(localized: "Unpin") : String(localized: "Pin")
-        let inBar = layout.wrappedValue.pages.contains(destination)
-        return Button {
-            self.onSelect(destination)
+        let tile = Button {
+            if !editor.editing { self.onSelect(destination) }
         } label: {
             VStack(spacing: 10) {
                 Image(systemName: destination.phoneTabIcon)
@@ -953,24 +1097,19 @@ struct RootSidebarPagesEditor: View {
         .buttonStyle(.plain)
         .accessibilityValue(pinned ? String(localized: "Pinned") : String(localized: "Not pinned"))
         .accessibilityAction(named: Text(verbatim: action)) { self.togglePinnedPage(destination) }
-        .draggable(PhoneTabDrag(page: destination.rawValue)) {
-            Image(systemName: destination.phoneTabIcon)
-                .font(OpenClawType.title2)
-                .frame(width: 50, height: 50)
-                .glassEffect(.regular, in: .circle)
-        }
-        .contextMenu {
-            if inBar {
-                Button("Remove from Tab Bar", systemImage: "minus.circle") {
-                    layout.wrappedValue.remove(destination)
+        if editor.editing {
+            tile
+        } else {
+            tile.contextMenu {
+                Button("Reorder", systemImage: "arrow.up.arrow.down") { editor.editing = true }
+                if layout.wrappedValue.hasSpace {
+                    Button("Add to Tab Bar", systemImage: "plus.circle") {
+                        _ = layout.wrappedValue.place(destination)
+                    }
                 }
-            } else if layout.wrappedValue.hasSpace {
-                Button("Add to Tab Bar", systemImage: "plus.circle") {
-                    _ = layout.wrappedValue.place(destination)
+                Button(action, systemImage: pinned ? "pin.slash" : "pin") {
+                    self.togglePinnedPage(destination)
                 }
-            }
-            Button(action, systemImage: pinned ? "pin.slash" : "pin") {
-                self.togglePinnedPage(destination)
             }
         }
     }

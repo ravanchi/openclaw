@@ -150,6 +150,24 @@ enum SessionStatusScope: String, CaseIterable {
         }
     }
 
+    var listTitle: String {
+        switch self {
+        case .active: String(localized: "Sessions")
+        case .snoozed: String(localized: "Snoozed sessions")
+        case .automations: String(localized: "Automation sessions")
+        case .archived: String(localized: "Archived sessions")
+        }
+    }
+
+    var emptyTitle: String {
+        switch self {
+        case .active: String(localized: "No sessions")
+        case .snoozed: String(localized: "No snoozed sessions")
+        case .automations: String(localized: "No automation sessions")
+        case .archived: String(localized: "No archived sessions")
+        }
+    }
+
     func includes(
         _ session: OpenClawChatSessionEntry,
         at now: Date,
@@ -167,6 +185,82 @@ enum SessionStatusScope: String, CaseIterable {
     }
 }
 
+@MainActor
+@Observable
+final class SessionStatusFilter {
+    private(set) var archived: [OpenClawChatSessionEntry] = []
+    private(set) var isLoadingArchived = false
+    private(set) var archiveLoadFailed = false
+    /// Notice for a partially loaded archive; rendered alongside the retained rows, never instead of them.
+    private(set) var partialLoadText: String?
+    var scope: SessionStatusScope = .active
+
+    func loadArchived(appModel: NodeAppModel, allAgents: Bool) async {
+        guard self.scope == .archived, appModel.isOperatorGatewayConnected else { return }
+        let sourceGatewayID = appModel.chatTranscriptCacheGatewayID
+        self.isLoadingArchived = true
+        self.archiveLoadFailed = false
+        defer { self.isLoadingArchived = false }
+        do {
+            let roster = try await appModel.loadChatSessionRoster(
+                limit: CommandCenterTab.recentSessionsFetchLimit,
+                archived: true,
+                allAgents: allAgents)
+            guard !Task.isCancelled, self.scope == .archived,
+                  appModel.chatTranscriptCacheGatewayID == sourceGatewayID else { return }
+            self.archived = CommandCenterTab.listedSessions(roster.sessions)
+            self.partialLoadText = roster.incompleteLoadMessage
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, self.scope == .archived else { return }
+            self.partialLoadText = nil
+            self.archived = []
+            self.archiveLoadFailed = true
+        }
+    }
+}
+
+struct SessionStatusMenu: View {
+    @Environment(NodeAppModel.self) private var appModel
+    @Bindable var filter: SessionStatusFilter
+
+    var body: some View {
+        let scopes = SessionStatusScope.available(isConnected: self.appModel.isOperatorGatewayConnected)
+        let isFiltered = self.filter.scope != .active
+        return Menu {
+            Picker(selection: self.$filter.scope) {
+                ForEach(scopes, id: \.self) { scope in
+                    Text(verbatim: scope.title)
+                        .font(OpenClawType.body)
+                        .tag(scope)
+                }
+            } label: {
+                Text("Filter sessions")
+                    .font(OpenClawType.captionMedium)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isFiltered ? OpenClawBrand.canvas : OpenClawBrand.textStrong)
+                .frame(width: 44, height: 44)
+                .background(isFiltered ? OpenClawBrand.textStrong : Color.clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel(String(localized: "Filter sessions"))
+        .accessibilityValue(Text(verbatim: self.filter.scope.title))
+        .onChange(of: scopes, initial: true) { _, scopes in
+            if !scopes.contains(self.filter.scope) {
+                self.filter.scope = .active
+            }
+        }
+    }
+}
+
 struct CommandSessionsScreen: View {
     private static let interGroupSpacing: CGFloat = 20
 
@@ -179,14 +273,8 @@ struct CommandSessionsScreen: View {
     let openChat: () -> Void
     let openSearch: () -> Void
 
-    /// Archived rows are not in the live roster; this screen reads them when that filter is on.
-    @State private var archived: [OpenClawChatSessionEntry] = []
-    @State private var isLoadingArchived = false
-    @State private var archiveLoadFailed = false
-    /// Notice for a partially loaded archive; rendered alongside the retained rows, never instead of them.
-    @State private var partialLoadText: String?
+    @State private var filter = SessionStatusFilter()
     @State private var archiveRefreshNonce = 0
-    @State private var statusScope: SessionStatusScope = .active
     @State private var scrollAnchor = RootSidebarScrollAnchor()
     /// Where each row stood when a finger landed on the list; moves wait until it lifts.
     @State private var heldPlacement: [String: SessionListSection.ID]?
@@ -295,14 +383,7 @@ struct CommandSessionsScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .task(id: self.refreshID) {
             await self.appModel.sessionGroups.refresh(appModel: self.appModel)
-            if self.statusScope == .archived {
-                await self.loadArchived()
-            }
-        }
-        .onChange(of: self.availableStatusScopes, initial: true) { _, scopes in
-            if !scopes.contains(self.statusScope) {
-                self.statusScope = .active
-            }
+            await self.filter.loadArchived(appModel: self.appModel, allAgents: self.homeSessions != nil)
         }
     }
 
@@ -314,10 +395,11 @@ struct CommandSessionsScreen: View {
                 OpenClawSidebarControlButton(action: action)
             }
             Spacer(minLength: 8)
-            self.filterMenu
+            SessionStatusMenu(filter: self.filter)
+                .accessibilityIdentifier("Sessions.StatusScope")
         }
         .overlay {
-            Text(verbatim: self.title)
+            Text(verbatim: self.filter.scope.listTitle)
                 .font(OpenClawType.headline)
                 .lineLimit(1)
                 .padding(.horizontal, 64)
@@ -336,37 +418,6 @@ struct CommandSessionsScreen: View {
         action.hasApprovalAttention = approvals.hasApprovalOutsideNeedsYou(
             in: sections.first { $0.id == .group(.needsYou) })
         return action
-    }
-
-    /// Only what the list really filters by today: the status scopes, in their own words.
-    private var filterMenu: some View {
-        let isFiltered = self.statusScope != .active
-        return Menu {
-            Picker(selection: self.$statusScope) {
-                ForEach(self.availableStatusScopes, id: \.self) { scope in
-                    Text(verbatim: scope.title)
-                        .font(OpenClawType.body)
-                        .tag(scope)
-                }
-            } label: {
-                Text("Filter sessions")
-                    .font(OpenClawType.captionMedium)
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(isFiltered ? OpenClawBrand.canvas : OpenClawBrand.textStrong)
-                .frame(width: 44, height: 44)
-                .background(isFiltered ? OpenClawBrand.textStrong : Color.clear, in: Circle())
-                .contentShape(Circle())
-        }
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .accessibilityLabel(String(localized: "Filter sessions"))
-        .accessibilityValue(Text(verbatim: self.statusScope.title))
-        .accessibilityIdentifier("Sessions.StatusScope")
     }
 
     private var bottomBar: some View {
@@ -556,7 +607,7 @@ struct CommandSessionsScreen: View {
             isEnabled: self.sessionControlsAvailable,
             canArchive: ChatSessionSidebarModel.canArchiveSession(session, mainSessionKey: mainSessionKey),
             canDelete: ChatSessionSidebarModel.canDeleteSession(key: session.key, mainSessionKey: mainSessionKey),
-            archivesSession: { self.statusScope != .archived && session.archived != true },
+            archivesSession: { self.filter.scope != .archived && session.archived != true },
             refresh: self.refreshSessions,
             fork: { self.forkSession(session) })
         .modifier(RootSidebarAnchoredRow(id: session.key, anchor: self.scrollAnchor))
@@ -602,20 +653,20 @@ struct CommandSessionsScreen: View {
     // MARK: Data
 
     private var sourceSessions: [OpenClawChatSessionEntry] {
-        self.statusScope == .archived ? self.archived : self.homeSessions?.rows ?? self.sidebarModel.sessions
+        self.filter.scope == .archived ? self.filter.archived : self.homeSessions?.rows ?? self.sidebarModel.sessions
     }
 
     private func visibleSessions(mainSessionKey: String) -> [OpenClawChatSessionEntry] {
         let currentKey = self.resolvedCurrentSessionKey
         // The live roster already advances its clock when a snooze expires.
-        let now = self.statusScope == .archived || self.statusScope == .automations
+        let now = self.filter.scope == .archived || self.filter.scope == .automations
             ? Date.distantPast : self.sidebarModel.now
         return self.sourceSessions
             .filter { CommandCenterTab.isListedChatSession(
                 $0.key,
                 mainSessionKey: self.homeSessions == nil ? mainSessionKey : self.appModel.homeMainKey(for: $0),
                 defaultSessionKey: self.appModel.mainSessionKey) }
-            .filter { self.statusScope.includes($0, at: now, currentSessionKey: currentKey) }
+            .filter { self.filter.scope.includes($0, at: now, currentSessionKey: currentKey) }
     }
 
     private func updateHeldPlacement(_ shown: [SessionListSection]) {
@@ -696,15 +747,15 @@ struct CommandSessionsScreen: View {
     }
 
     private var isLoading: Bool {
-        self.statusScope == .archived
-            ? self.isLoadingArchived
+        self.filter.scope == .archived
+            ? self.filter.isLoadingArchived
             : self.sidebarModel.isRefreshing && self.sidebarModel.sessions.isEmpty
     }
 
     /// A roster that failed with nothing to show is an error; with rows kept, the same text is a notice.
     /// The list failed with nothing to show. A failure that keeps rows is the partial-load notice instead.
     private var loadFailed: Bool {
-        if self.statusScope == .archived { return self.archiveLoadFailed }
+        if self.filter.scope == .archived { return self.filter.archiveLoadFailed }
         if let homeSessions { return homeSessions.partial && homeSessions.rows.isEmpty }
         return self.sidebarModel.sessions.isEmpty && !self.sidebarModel.isRefreshing &&
             self.sidebarModel.sessionErrorText != nil
@@ -727,7 +778,7 @@ struct CommandSessionsScreen: View {
             if self.appModel.isCommandSessionListAvailable {
                 OpenClawUnavailableView(
                     systemImage: "bubble.left.and.bubble.right",
-                    title: self.emptyTitle,
+                    title: self.filter.scope.emptyTitle,
                     message: self.emptyDetail)
             } else {
                 GatewayUnavailableView(
@@ -741,7 +792,7 @@ struct CommandSessionsScreen: View {
 
     /// Reloads whichever list is on screen: the archive here, the live roster through its owner.
     private func retry() {
-        if self.statusScope == .archived {
+        if self.filter.scope == .archived {
             self.archiveRefreshNonce += 1
         } else {
             Task { await self.refreshSessions() }
@@ -749,21 +800,12 @@ struct CommandSessionsScreen: View {
     }
 
     private var partialNoticeText: String? {
-        if self.statusScope == .archived { return self.partialLoadText }
+        if self.filter.scope == .archived { return self.filter.partialLoadText }
         if let homeSessions {
             return homeSessions.partial && !homeSessions.rows.isEmpty ?
                 String(localized: "Couldn’t load some sessions. Try again.") : nil
         }
         return self.sidebarModel.sessions.isEmpty ? nil : self.sidebarModel.sessionErrorText
-    }
-
-    private var title: String {
-        switch self.statusScope {
-        case .active: String(localized: "Sessions")
-        case .snoozed: String(localized: "Snoozed sessions")
-        case .automations: String(localized: "Automation sessions")
-        case .archived: String(localized: "Archived sessions")
-        }
     }
 
     private var resolvedMainSessionKey: String {
@@ -792,21 +834,8 @@ struct CommandSessionsScreen: View {
         !self.appModel.isLocalChatFixtureEnabled && self.appModel.isOperatorGatewayConnected
     }
 
-    private var availableStatusScopes: [SessionStatusScope] {
-        SessionStatusScope.available(isConnected: self.appModel.isOperatorGatewayConnected)
-    }
-
-    private var emptyTitle: String {
-        switch self.statusScope {
-        case .active: String(localized: "No sessions")
-        case .snoozed: String(localized: "No snoozed sessions")
-        case .automations: String(localized: "No automation sessions")
-        case .archived: String(localized: "No archived sessions")
-        }
-    }
-
     private var emptyDetail: String {
-        switch self.statusScope {
+        switch self.filter.scope {
         case .active: String(localized: "Start a chat to see it here.")
         case .snoozed: String(localized: "Snoozed sessions appear here until they wake.")
         case .automations: String(localized: "Automation sessions appear here.")
@@ -815,7 +844,7 @@ struct CommandSessionsScreen: View {
     }
 
     private var refreshID: String {
-        let scope = "\(self.statusScope.rawValue):\(self.archiveRefreshNonce):\(self.homeSessions != nil)"
+        let scope = "\(self.filter.scope.rawValue):\(self.archiveRefreshNonce):\(self.homeSessions != nil)"
         return "\(self.appModel.chatViewModelIdentityID):\(scope)"
     }
 
@@ -843,37 +872,13 @@ struct CommandSessionsScreen: View {
     }
 
     private func refreshSessions() async {
-        if self.statusScope == .archived {
+        if self.filter.scope == .archived {
             await self.appModel.sessionGroups.refresh(appModel: self.appModel)
-            await self.loadArchived()
+            await self.filter.loadArchived(appModel: self.appModel, allAgents: self.homeSessions != nil)
         } else {
             self.sidebarModel.refreshHomeSessions()
             // The roster owner also refreshes the session groups.
             await self.sidebarModel.refreshSessions(appModel: self.appModel)
-        }
-    }
-
-    private func loadArchived() async {
-        let sourceGatewayID = self.appModel.chatTranscriptCacheGatewayID
-        self.isLoadingArchived = true
-        self.archiveLoadFailed = false
-        defer { self.isLoadingArchived = false }
-        do {
-            let roster = try await self.appModel.loadChatSessionRoster(
-                limit: CommandCenterTab.recentSessionsFetchLimit,
-                archived: true,
-                allAgents: self.homeSessions != nil)
-            guard !Task.isCancelled, self.statusScope == .archived,
-                  self.appModel.chatTranscriptCacheGatewayID == sourceGatewayID else { return }
-            self.archived = CommandCenterTab.listedSessions(roster.sessions)
-            self.partialLoadText = roster.incompleteLoadMessage
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled, self.statusScope == .archived else { return }
-            self.partialLoadText = nil
-            self.archived = []
-            self.archiveLoadFailed = true
         }
     }
 }

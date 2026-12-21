@@ -119,5 +119,7 @@ struct SessionFamilyRowsTests {
         #expect(Self.ids(RootSidebar.sessionRows(in: sections, collapsedParents: [parent])) == expected)
         expected.insert(child.key, at: position)
         #expect(Self.ids(RootSidebar.sessionRows(in: sections, collapsedParents: [])) == expected)
+        expected.append(chats[15].key)
+        #expect(Self.ids(RootSidebar.sessionRows(in: sections, limit: 35, collapsedParents: [])) == expected)
     }
 }

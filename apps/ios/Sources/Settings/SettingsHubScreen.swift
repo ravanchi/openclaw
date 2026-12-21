@@ -12,6 +12,7 @@ struct SettingsHubScreen: View {
     @AppStorage("screen.preventSleep") private var preventSleep = true
     @State private var embedCompatibility = DashboardEmbedCompatibility()
     @Binding var navigationPath: [SettingsRoute]
+    var rootRoute: SettingsRoute?
     var headerSidebarAction: OpenClawSidebarHeaderAction?
     var onRouteChange: ((SettingsRoute?) -> Void)?
     var onClose: (() -> Void)?
@@ -24,17 +25,28 @@ struct SettingsHubScreen: View {
 
     var body: some View {
         NavigationStack(path: self.$navigationPath) {
-            self.root
-                .background(SidebarNavigationMarginAnchor())
-                .navigationDestination(for: SettingsRoute.self) { route in
-                    self.destination(route)
-                        .toolbarColorScheme(self.colorScheme, for: .navigationBar)
+            Group {
+                if let rootRoute {
+                    self.destination(rootRoute)
+                } else {
+                    self.root
                 }
-                .toolbarColorScheme(self.colorScheme, for: .navigationBar)
+            }
+            .toolbar {
+                if let onClose {
+                    OpenClawSheetCloseItem(identifier: "SettingsHub.Close", action: onClose)
+                }
+            }
+            .background(SidebarNavigationMarginAnchor())
+            .navigationDestination(for: SettingsRoute.self) { route in
+                self.destination(route)
+                    .toolbarColorScheme(self.colorScheme, for: .navigationBar)
+            }
+            .toolbarColorScheme(self.colorScheme, for: .navigationBar)
         }
         .tint(.primary)
         .onChange(of: self.navigationPath, initial: true) { _, path in
-            self.onRouteChange?(path.last)
+            self.onRouteChange?(path.last ?? self.rootRoute)
         }
     }
 
@@ -126,9 +138,6 @@ struct SettingsHubScreen: View {
         .toolbar {
             if let headerSidebarAction {
                 OpenClawSidebarToolbarItem(action: headerSidebarAction, placement: .topBarLeading)
-            }
-            if let onClose {
-                OpenClawSheetCloseItem(identifier: "SettingsHub.Close", action: onClose)
             }
         }
     }

@@ -13,6 +13,8 @@ struct RootSidebarEqualityTests {
             label: "Work")
         func button(
             entry: OpenClawChatSessionEntry = session,
+            agentID: String? = nil,
+            showsAgent: Bool = true,
             selected: Bool = false,
             main: String = "main",
             categories: [String] = [],
@@ -21,6 +23,8 @@ struct RootSidebarEqualityTests {
         {
             RootSidebarSessionButton(
                 session: entry,
+                agentID: agentID,
+                showsAgent: showsAgent,
                 isSelected: selected,
                 mainSessionKey: main,
                 categories: categories,
@@ -32,6 +36,8 @@ struct RootSidebarEqualityTests {
         }
         let base = button()
         #expect(base == button())
+        #expect(base != button(agentID: "research"))
+        #expect(base != button(showsAgent: false))
         #expect(base != button(selected: true))
         #expect(base != button(main: "other"))
         #expect(base != button(categories: ["Work"]))
@@ -64,6 +70,8 @@ struct RootSidebarEqualityTests {
         func button(_ node: ChatSessionSidebarModel.Node) -> RootSidebarSessionButton {
             RootSidebarSessionButton(
                 session: node.session,
+                agentID: nil,
+                showsAgent: false,
                 isSelected: false,
                 mainSessionKey: "main",
                 categories: [],

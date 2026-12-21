@@ -67,6 +67,7 @@ struct RootTabs: View {
     @AppStorage("gateway.manual.host") private var manualGatewayHost: String = ""
     @AppStorage("onboarding.quickSetupDismissed") private var quickSetupDismissed: Bool = false
     @AppStorage("phone.tabPages") private var phoneTabPages = ""
+    @State private var tabEditor = PhoneTabEditor()
     private let usesPhoneTabs = UIDevice.current.userInterfaceIdiom == .phone
     @State private var phoneTab: PhoneTab = .chat
     @State private var composerFocusRequest = 0
@@ -124,7 +125,7 @@ struct RootTabs: View {
         if let path = destination.settingsSheetPath {
             _selectedSidebarDestination = State(initialValue: .chat)
             _settingsSheetPath = State(initialValue: path)
-            _presentedSheet = State(initialValue: .settings)
+            _presentedSheet = State(initialValue: .settings())
         }
     }
 
@@ -167,14 +168,14 @@ struct RootTabs: View {
 
     private enum PresentedSheet: Identifiable {
         case quickSetup
-        case settings
+        case settings(root: SettingsRoute? = nil)
         case sidebarPages
         case sessionDashboard(sessionKey: String, agentId: String?)
 
         var id: String {
             switch self {
             case .quickSetup: "quick-setup"
-            case .settings: "settings"
+            case let .settings(root): root == .gateway ? "gateway" : "settings"
             case .sidebarPages: "sidebar-pages"
             case let .sessionDashboard(sessionKey, agentId):
                 "session-dashboard:\(agentId ?? ""):\(sessionKey)"
@@ -225,8 +226,8 @@ struct RootTabs: View {
     private var uiTestReadinessMarker: some View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--openclaw-ui-test-readiness") {
-            let destination: SidebarDestination? = if self.showsSettingsSheet {
-                self.settingsSheetPath.last == .gateway ? .gateway : .settings
+            let destination: SidebarDestination? = if case let .settings(root) = self.presentedSheet {
+                (self.settingsSheetPath.last ?? root) == .gateway ? .gateway : .settings
             } else {
                 self.activeDestination
             }
@@ -246,7 +247,7 @@ struct RootTabs: View {
         if self.usesPhoneTabs {
             switch self.phoneTab {
             case .home: return self.showsAllSessions ? .disabled : .edge
-            case .more: return self.morePage == nil ? .edge : .disabled
+            case .more: return self.morePage == nil && !self.tabEditor.editing ? .moreEdge : .disabled
             case .page: return self.subagentChat == nil ? .edge : .disabled
             }
         }
@@ -282,6 +283,7 @@ struct RootTabs: View {
                 showsAllSessions: self.$showsAllSessions,
                 model: self.sidebarModel,
                 bottomInset: bottomInset,
+                headerSidebarAction: self.chatSidebarHeaderAction,
                 selectDestination: self.selectSidebarDestination,
                 openSearch: { self.setSearchPresented(true) },
                 openApprovals: { self.selectSettingsRoute(.approvals) })
@@ -302,9 +304,17 @@ struct RootTabs: View {
         case .more:
             NavigationStack {
                 RootSidebarPagesEditor(
-                    onSelect: self.selectSidebarDestination,
+                    onSelect: { destination in
+                        if destination == .gateway {
+                            self.showSettings(root: .gateway)
+                        } else {
+                            self.selectSidebarDestination(destination)
+                        }
+                    },
                     presentedAsSheet: false,
-                    phoneLayout: self.phoneLayout)
+                    phoneLayout: self.phoneLayout,
+                    tabEditor: self.tabEditor,
+                    headerSidebarAction: self.chatSidebarHeaderAction)
                     .contentMargins(.bottom, bottomInset, for: .scrollContent)
                     .navigationDestination(item: self.$morePage) { page in
                         self.detail(page)
@@ -336,6 +346,7 @@ struct RootTabs: View {
             if showsBar {
                 PhoneTabBar(
                     layout: self.phoneLayout,
+                    editor: self.tabEditor,
                     selection: self.$phoneTab,
                     homeNeedsAttention: self.homeNeedsAttention,
                     onChatRetap: { self.composerFocusRequest &+= 1 })
@@ -419,6 +430,7 @@ struct RootTabs: View {
                 sidebarRefreshID: sidebarRefreshID,
                 isSceneActive: isSceneActive,
                 isSidebarVisible: isSidebarVisible || (self.usesPhoneTabs && self.phoneTab == .home))
+            let scope = identity.isObserverVisible ? HomeSessions.Scope(self.appModel) : nil
             Color.clear
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -426,6 +438,10 @@ struct RootTabs: View {
                     await self.sidebarModel.setSessionObserverVisibility(
                         appModel: self.appModel,
                         visible: identity.isObserverVisible)
+                }
+                .task(id: scope) {
+                    guard let scope else { return }
+                    await self.sidebarModel.observeAllAgentSessions(appModel: self.appModel, scope: scope)
                 }
         }
     }
@@ -884,10 +900,11 @@ struct RootTabs: View {
                     .environment(self.appModel)
                     .environment(self.gatewayController)
                     .openClawSheetChrome()
-                case .settings:
+                case let .settings(root):
                     // Keep an open sheet in the root's resolved mode when returning to System.
                     SettingsHubScreen(
                         navigationPath: self.$settingsSheetPath,
+                        rootRoute: root,
                         onClose: { self.presentedSheet = nil },
                         onSelectPage: { destination in
                             self.presentedSheet = nil
@@ -971,7 +988,7 @@ extension RootTabs {
     }
 
     private func selectSidebarSession(_ session: OpenClawChatSessionEntry) {
-        self.appModel.openChat(sessionKey: session.key, preview: session)
+        self.appModel.openHomeSession(session)
         self.selectSidebarDestination(.chat)
     }
 
@@ -1062,10 +1079,10 @@ extension RootTabs {
         }
     }
 
-    private func showSettings(path: [SettingsRoute] = [], toolQuery: String = "") {
+    private func showSettings(root: SettingsRoute? = nil, path: [SettingsRoute] = [], toolQuery: String = "") {
         self.settingsSheetPath = path
         self.settingsToolQuery = toolQuery
-        self.presentedSheet = .settings
+        self.presentedSheet = .settings(root: root)
     }
 
     private var gatewayPageRecovery: GatewayPageRecovery {

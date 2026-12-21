@@ -123,9 +123,7 @@ struct HomeActivity: Identifiable {
 struct AgentHomeView: View {
     @Environment(NodeAppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    @ScaledMetric(relativeTo: .subheadline) private var agentCardMinHeight: CGFloat = 54
     @AppStorage(RootTabs.pinnedSidebarPagesStorageKey) private var pinnedPages = ""
-    @State private var roster: HomeSessions?
     @State private var history = HomeRunHistory()
     @State private var activityLimit = 6
     @State private var showsCreateAgent = false
@@ -136,6 +134,7 @@ struct AgentHomeView: View {
 
     let model: RootSidebarModel
     let bottomInset: CGFloat
+    let headerSidebarAction: OpenClawSidebarHeaderAction
     let selectDestination: (RootTabs.SidebarDestination) -> Void
     let openSearch: () -> Void
     let openApprovals: () -> Void
@@ -174,18 +173,13 @@ struct AgentHomeView: View {
                 Task { await self.model.refresh(appModel: self.app) }
             })
         }
-        .task(id: agentIDs) {
-            guard let agentIDs else { return }
-            guard !agentIDs.isEmpty else {
-                self.roster = nil
-                return
-            }
-            await self.model.observeHomeSessions(appModel: self.app) { self.roster = $0 }
-        }
+    }
+
+    private var roster: HomeSessions? {
+        self.model.allAgentSessions(for: self.app)
     }
 
     private var content: some View {
-        let agents = self.app.displayAgents
         let requests = (self.app.homeQuestions + self.app.pendingApprovalAttentionRequests)
             .sorted { $0.createdAtMs < $1.createdAtMs }
         let failures = self.model.failedHomeJobs(appModel: self.app)
@@ -197,9 +191,6 @@ struct AgentHomeView: View {
                 self.header
                 if !requests.isEmpty || !failures.isEmpty {
                     self.attention(requests, failures: failures)
-                }
-                if !agents.isEmpty || self.app.isOperatorGatewayConnected {
-                    self.agentStrip(agents, requests: requests, working: working, recent: recent)
                 }
                 if !working.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
@@ -269,19 +260,7 @@ struct AgentHomeView: View {
         }
         let partial = self.roster?.partial ?? (self.model.sessionErrorText != nil)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                self.heading(fallback ? String(localized: "Recent sessions") : String(localized: "Activity"))
-                Spacer()
-                Button {
-                    self.selectDestination(.sessions)
-                } label: {
-                    Text(String(localized: "All sessions"))
-                        .font(OpenClawType.subheadSemiBold)
-                        .foregroundStyle(OpenClawBrand.textSecondary)
-                        .frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("Home.AllSessions")
-            }
+            self.heading(fallback ? String(localized: "Recent sessions") : String(localized: "Activity"))
             if fallback, self.history.failed {
                 Text(String(localized: "Run history unavailable. Pull down to retry."))
                     .font(OpenClawType.footnote)
@@ -376,7 +355,7 @@ struct AgentHomeView: View {
             self.selectDestination(.chat)
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                self.avatar(agent)
+                AgentRowAvatar(agentID: agent, size: 36)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(verbatim: self.caption(state, agent: agent))
@@ -435,9 +414,7 @@ struct AgentHomeView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(String(localized: "Home"))
-                .font(OpenClawType.title1)
-                .accessibilityAddTraits(.isHeader)
+            OpenClawSidebarControlButton(action: self.headerSidebarAction)
             Spacer()
             HStack(spacing: 0) {
                 Button(action: self.openSearch) {
@@ -550,77 +527,6 @@ struct AgentHomeView: View {
         return "\(self.app.chatAgentDisplayName(for: agent)) · \(label)"
     }
 
-    private func agentStrip(
-        _ agents: [AgentSummary],
-        requests: [OpenClawChatAttentionRequest],
-        working: [OpenClawChatSessionEntry],
-        recent: [OpenClawChatSessionEntry]) -> some View
-    {
-        let busy = self.roster?.workingAgents ?? Set(working.compactMap(self.agentID))
-        let waiting = Set(requests.compactMap(\.homeAgentID))
-        let unread = Set(recent.filter { $0.unread == true }.compactMap(self.agentID))
-        return VStack(alignment: .leading, spacing: 10) {
-            self.heading(String(localized: "My agents"), count: agents.count)
-            ScrollView(.horizontal) {
-                HStack(spacing: 10) {
-                    ForEach(agents, id: \.id) { agent in
-                        let selected = agent.id == self.app.chatAgentId
-                        Button {
-                            self.app.openAgentChat(agent.id)
-                            self.selectDestination(.chat)
-                        } label: {
-                            HStack(spacing: 10) {
-                                AgentAvatarBadge(agent: agent, size: 40, prominent: true)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(verbatim: self.app.chatAgentDisplayName(for: agent.id))
-                                        .font(OpenClawType.subheadSemiBold)
-                                        .multilineTextAlignment(.leading)
-                                    if busy.contains(agent.id) {
-                                        self.status(String(localized: "Working"), color: OpenClawBrand.ok)
-                                    } else if waiting.contains(agent.id) {
-                                        self.status(String(localized: "Waiting"), color: OpenClawBrand.warn)
-                                    } else if unread.contains(agent.id) {
-                                        self.status(String(localized: "Unread"), color: OpenClawBrand.accentFill)
-                                    } else {
-                                        Text(selected ? String(localized: "Current") : String(localized: "Open chat"))
-                                            .font(OpenClawType.captionMedium)
-                                            .foregroundStyle(OpenClawBrand.textSecondary)
-                                    }
-                                }
-                                .frame(minWidth: 66, maxWidth: 190, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(minHeight: self.agentCardMinHeight, maxHeight: .infinity)
-                            .padding(12)
-                            .homePanel()
-                            .overlay {
-                                if selected {
-                                    RoundedRectangle(cornerRadius: 18).strokeBorder(
-                                        OpenClawBrand.textStrong.opacity(0.55),
-                                        lineWidth: 1.5)
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("Home.Agent.\(agent.id)")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 18)
-            }
-            .scrollIndicators(.hidden)
-            .padding(.horizontal, -18)
-        }
-    }
-
-    private func status(_ text: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(verbatim: text).font(OpenClawType.captionMedium)
-                .foregroundStyle(OpenClawBrand.textSecondary)
-        }
-    }
-
     private func agentID(_ session: OpenClawChatSessionEntry) -> String? {
         self.app.homeAgentID(for: session)
     }
@@ -656,18 +562,6 @@ struct AgentHomeView: View {
         }
     }
 
-    @ViewBuilder private func avatar(_ agentID: String?) -> some View {
-        if let agentID, let agent = self.app.displayAgents.first(where: { $0.id == agentID }) {
-            AgentAvatarBadge(agent: agent, size: 36, prominent: true)
-        } else {
-            Image(systemName: "person.crop.circle.fill")
-                .resizable()
-                .frame(width: 36, height: 36)
-                .foregroundStyle(OpenClawBrand.textTertiary)
-                .accessibilityHidden(true)
-        }
-    }
-
     private func row(
         agentID: String?,
         title: String,
@@ -675,7 +569,7 @@ struct AgentHomeView: View {
         attention: (icon: String, tint: Color)? = nil) -> some View
     {
         HStack(spacing: 12) {
-            self.avatar(agentID)
+            AgentRowAvatar(agentID: agentID, size: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title).font(OpenClawType.subheadSemiBold).lineLimit(2)
                 Text(verbatim: subtitle).font(OpenClawType.captionMedium)

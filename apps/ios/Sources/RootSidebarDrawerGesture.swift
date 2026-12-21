@@ -7,6 +7,7 @@ struct SidebarDrawerGesturePolicy: Equatable {
         case disabled
         case edge
         case content
+        case moreEdge
     }
 
     enum Intent: Equatable {
@@ -190,7 +191,8 @@ struct SidebarDrawerPanGesture: UIGestureRecognizerRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool
         {
-            Self.mustWaitForDrawer(otherGestureRecognizer)
+            if self.intent == .open, self.policy.openingRegion == .moreEdge { return true }
+            return Self.mustWaitForDrawer(otherGestureRecognizer)
         }
 
         /// A scroll view's pan (the transcript's included) begins only after the drawer pan fails.

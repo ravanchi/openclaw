@@ -160,7 +160,7 @@ struct RootSidebarRosterLoadingTests {
             app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
             let snapshot = try await app.loadHomeSessions()
             #expect(snapshot.rows.map(\.key) == ["agent:alpha:main", "agent:research:main", "agent:research:notes"])
-            #expect(snapshot.workingAgents == ["research"])
+            #expect(snapshot.rows.filter(SessionListGrouping.isWorking).map(\.key) == ["agent:research:main"])
             #expect(snapshot.rows.last?.activitySummary?.text == "Compared the interviews.")
             #expect(!snapshot.partial)
             let reads = await requests.values
@@ -353,6 +353,55 @@ struct RootSidebarRosterLoadingTests {
         }
     }
 
+    @Test func `sidebar status filter loads archives across agents only on demand`() async throws {
+        try await self.withGateway(reply: { _ in
+            #"""
+            {"sessions":[{"key":"agent:alpha:work","agentId":"alpha","archived":true},
+                         {"key":"agent:research:notes","agentId":"research","archived":true}]}
+            """#
+        }) { app, requests in
+            app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
+            let filter = SessionStatusFilter()
+            for scope in [SessionStatusScope.active, .snoozed, .automations] {
+                filter.scope = scope
+                await filter.loadArchived(appModel: app, allAgents: true)
+            }
+            #expect(await requests.values.isEmpty)
+            filter.scope = .archived
+            await filter.loadArchived(appModel: app, allAgents: true)
+            #expect(await requests.values.count == 1)
+            #expect(await requests.values.first?.params.archived == true)
+            #expect(await requests.values.first?.params.agentId == nil)
+            #expect(filter.archived.map(\.key) == ["agent:alpha:work", "agent:research:notes"])
+            #expect(app.chatAgentId == "alpha")
+        }
+    }
+
+    @Test func `sidebar shares the home roster across chat switches within a gateway`() async throws {
+        try await self.withGateway(reply: { _ in
+            #"""
+            {"sessions":[{"key":"agent:alpha:main","agentId":"alpha"},{"key":"agent:research:notes","agentId":"research"}]}
+            """#
+        }) { app, requests in
+            app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
+            let model = RootSidebarModel()
+            let scope = try #require(HomeSessions.Scope(app))
+            let watch = Task { await model.observeAllAgentSessions(appModel: app, scope: scope) }
+            defer { watch.cancel() }
+            try await TestWait.observed("both agents loaded") { model.allAgentSessions(for: app)?.rows.count == 2 }
+            #expect(model.sidebarAgentFilter == nil)
+            model.sidebarAgentFilter = "alpha"
+            app.selectedAgentId = "research"
+            #expect(model.sidebarAgentFilter == "alpha")
+            #expect(HomeSessions.Scope(app) == scope)
+            #expect(model.allAgentSessions(for: app)?.rows.count == 2)
+            #expect(await requests.values.count == 1)
+            #expect(await requests.values.first?.params.agentId == nil)
+            app.connectedGatewayID = "manual|other-roster-test|1"
+            #expect(model.allAgentSessions(for: app) == nil)
+        }
+    }
+
     @Test func `home follows other agent without changing focus`() async throws {
         let running = Mutex(false)
         try await self.withGateway(reply: { _ in
@@ -370,7 +419,7 @@ struct RootSidebarRosterLoadingTests {
             }
             defer { watch.cancel() }
             let initial = await iterator.next()
-            #expect(initial?.workingAgents.isEmpty == true)
+            #expect(initial?.rows.filter(SessionListGrouping.isWorking).isEmpty == true)
             for busy in [true, false] {
                 running.withLock { $0 = busy }
                 let frame = EventFrame(type: "event", event: "sessions.changed", payload: AnyCodable([
@@ -379,7 +428,8 @@ struct RootSidebarRosterLoadingTests {
                 ]))
                 _ = await model.handleSessionEvent(frame, appModel: app)
                 let snapshot = await iterator.next()
-                #expect(snapshot?.workingAgents.contains("research") == busy)
+                let working = snapshot?.rows.filter(SessionListGrouping.isWorking).map(\.key)
+                #expect(working == (busy ? ["agent:research:main"] : []))
                 #expect(snapshot?.rows.first?.hasActiveRun == busy)
                 #expect(app.chatAgentId == "alpha")
             }

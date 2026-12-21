@@ -146,14 +146,23 @@ final class HomeRunHistory {
 }
 
 struct HomeSessions {
+    struct Scope: Equatable {
+        let owner: String
+        let authority: UInt64
+        let agents: [String]
+
+        @MainActor
+        init?(_ app: NodeAppModel) {
+            guard app.isOperatorGatewayConnected || app.isScreenshotFixtureModeEnabled,
+                  !app.displayAgents.isEmpty else { return nil }
+            self.owner = app.chatViewModelOwnerID
+            self.authority = app.operatorAuthorityGeneration
+            self.agents = app.displayAgents.map(\.id)
+        }
+    }
+
     var rows: [OpenClawChatSessionEntry] = []
     var partial = false
-
-    var workingAgents: Set<String> {
-        Set(self.rows.filter(SessionListGrouping.isWorking).compactMap { row in
-            OpenClawChatSessionKey.agentID(from: row.key) ?? row.agentId
-        })
-    }
 }
 
 extension NodeAppModel {
@@ -451,6 +460,8 @@ final class RootSidebarModel {
         }
     }
 
+    var sidebarAgentFilter: String?
+
     struct SectionInputs: Equatable {
         var sessions: [OpenClawChatSessionEntry]
         var query: String
@@ -462,6 +473,7 @@ final class RootSidebarModel {
         var sessionRoutingContract: String?
         var now: Date
         var personalPins: IOSSidebarPins?
+        var excludesMainSession = true
     }
 
     @ObservationIgnored private var sectionProjection: (
@@ -497,7 +509,8 @@ final class RootSidebarModel {
             rosterIsComplete: inputs.rosterIsComplete,
             sessionRoutingContract: inputs.sessionRoutingContract,
             now: inputs.now,
-            personalPins: inputs.personalPins)
+            personalPins: inputs.personalPins,
+            excludesMainSession: inputs.excludesMainSession)
         self.sectionProjection = (projectionInputs, sections)
         return sections
     }
@@ -512,7 +525,8 @@ final class RootSidebarModel {
         rosterIsComplete: Bool = false,
         sessionRoutingContract: String? = nil,
         now: Date = .now,
-        personalPins: IOSSidebarPins? = nil) -> [ChatSessionSidebarModel.Section]
+        personalPins: IOSSidebarPins? = nil,
+        excludesMainSession: Bool = true) -> [ChatSessionSidebarModel.Section]
     {
         let selectedSessionKey = ChatSessionSidebarModel.selectedSessionKey(
             sessions: sessions,
@@ -537,7 +551,7 @@ final class RootSidebarModel {
             activeAgentID: activeAgentID,
             groups: groups,
             pinnedOrder: personalPins?.positions,
-            excludesMainSession: true,
+            excludesMainSession: excludesMainSession,
             // Empty headers are move targets while browsing, not search results.
             includeEmptyGroups: !isSearching,
             query: query,
@@ -876,6 +890,18 @@ final class RootSidebarModel {
     }
 
     @ObservationIgnored private weak var homeObservation: HomeObservation?
+    private var observedRoster: (scope: HomeSessions.Scope, snapshot: HomeSessions)?
+
+    func allAgentSessions(for app: NodeAppModel) -> HomeSessions? {
+        guard let observedRoster, observedRoster.scope == HomeSessions.Scope(app) else { return nil }
+        return observedRoster.snapshot
+    }
+
+    func observeAllAgentSessions(appModel: NodeAppModel, scope: HomeSessions.Scope) async {
+        await self.observeHomeSessions(appModel: appModel) { [weak self] snapshot in
+            self?.observedRoster = (scope, snapshot)
+        }
+    }
 
     func observeHomeSessions(appModel: NodeAppModel, update: @escaping (HomeSessions) -> Void) async {
         self.homeObservation?.refresh.continuation.finish()

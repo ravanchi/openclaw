@@ -588,7 +588,7 @@ extension ScreenshotFixtureMode {
             change(&entry)
             return entry
         }
-        return [
+        let rows = [
             fixtureSession("main", "Compare launch dates") {
                 $0.key = "agent:research:main"
                 $0.agentId = "research"
@@ -663,6 +663,8 @@ extension ScreenshotFixtureMode {
                 "Standardize the size and alignment of the icons in the sidebar and the search"),
             fixtureSession("rows-recent", "Fix the session fixture"),
         ]
+        guard ProcessInfo.processInfo.arguments.contains("--openclaw-long-session-history") else { return rows }
+        return rows + (1...28).map { fixtureSession("history-\($0)", "Project review \($0)") }
     }
 
     static func sessionStateApprovals(now: Date = Self.sessionStatesStart) -> [OpenClawChatAttentionRequest] {
