@@ -185,26 +185,62 @@ struct RootSidebarRosterLoadingTests {
         }
     }
 
-    @Test func `home pages finished runs across agents and preserves older events on refresh`() async throws {
-        @Sendable func event(_ id: Int, started: Bool = false) -> String {
-            let action = started ? "started" : "finished"
-            let status = started ? "started" : "succeeded"
-            return #"""
-            {"schemaVersion":1,"eventType":"agent_run","kind":"agent_run","eventId":"event-\#(id)",
-             "sequence":\#(id),"sourceSequence":\#(id),"occurredAt":\#(id * 1000),"redaction":"metadata_only",
-             "actor":{"type":"agent","id":"beta"},"agentId":"beta","sessionKey":"agent:beta:main",
-             "runId":"run-\#(id)","action":"agent.run.\#(action)","status":"\#(status)"}
-            """#
+    private nonisolated static func event(_ id: Int, started: Bool = false) -> String {
+        let action = started ? "started" : "finished"
+        let status = started ? "started" : "succeeded"
+        return #"""
+        {"schemaVersion":1,"eventType":"agent_run","kind":"agent_run","eventId":"event-\#(id)",
+         "sequence":\#(id),"sourceSequence":\#(id),"occurredAt":\#(id * 1000),"redaction":"metadata_only",
+         "actor":{"type":"agent","id":"beta"},"agentId":"beta","sessionKey":"agent:beta:main",
+         "runId":"run-\#(id)","action":"agent.run.\#(action)","status":"\#(status)"}
+        """#
+    }
+
+    @Test func `home receives finished runs before the fallback poll and retries late audit writes`() async throws {
+        let reads = Mutex(0)
+        @Sendable func auditReply(_: AuditActivityListParams) -> String {
+            let count = reads.withLock {
+                $0 += 1
+                return $0
+            }
+            if count < 3 { return #"{"events":[]}"# }
+            return #"{"events":[\#(Self.event(count - 2))]}"#
         }
+        try await self.withGateway(reply: { _ in "[]" }, auditReply: auditReply, run: { app, _ in
+            let history = HomeRunHistory()
+            let model = RootSidebarModel()
+            let watch = Task { await model.observeHomeRunHistory(history, appModel: app) }
+            defer { watch.cancel() }
+            try await TestWait.observed("initial audit page") { history.runs != nil }
+            let start = ContinuousClock.now
+            for phase in ["start", "model", "end"] {
+                let frame = EventFrame(type: "event", event: "sessions.changed", payload: AnyCodable([
+                    "sessionKey": "agent:beta:main", "agentId": "beta", "runId": "run-1", "phase": phase,
+                ]))
+                _ = await model.handleSessionEvent(frame, appModel: app)
+                if phase != "end" { #expect(reads.withLock { $0 } == 1) }
+            }
+            try await TestWait.observed("finished chat after delayed audit write") {
+                history.runs?.first?.runid == "run-1"
+            }
+            try #require(start.duration(to: .now) < .seconds(10))
+            let cron = EventFrame(type: "event", event: "cron", payload: AnyCodable(["action": "finished"]))
+            _ = await model.handleSessionEvent(cron, appModel: app)
+            try await TestWait.observed("finished schedule") { history.runs?.first?.runid == "run-2" }
+            #expect(reads.withLock { $0 } == 4)
+        })
+    }
+
+    @Test func `home pages finished runs across agents and preserves older events on refresh`() async throws {
         try await self.withGateway(reply: { _ in "[]" }, auditReply: { params in
             #expect(params.kind?.value as? String == "agent_run")
             #expect(params.agentid == nil)
             #expect(params.limit == 40)
             if let cursor = params.cursor {
                 #expect(cursor == "older")
-                return #"{"events":[\#(event(2)),\#(event(1))]}"#
+                return #"{"events":[\#(Self.event(2)),\#(Self.event(1))]}"#
             }
-            return #"{"events":[\#(event(3, started: true)),\#(event(2))],"nextCursor":"older"}"#
+            return #"{"events":[\#(Self.event(3, started: true)),\#(Self.event(2))],"nextCursor":"older"}"#
         }) { app, _ in
             let history = HomeRunHistory()
             await history.load(app: app)

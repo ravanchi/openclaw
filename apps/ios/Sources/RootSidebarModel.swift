@@ -902,6 +902,36 @@ final class RootSidebarModel {
         self.homeObservation?.refresh.continuation.yield()
     }
 
+    @ObservationIgnored private var homeRunEvents: AsyncStream<String?>.Continuation?
+
+    func observeHomeRunHistory(_ history: HomeRunHistory, appModel: NodeAppModel) async {
+        let (events, refresh) = AsyncStream<String?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.homeRunEvents?.finish()
+        self.homeRunEvents = refresh
+        var timer: Task<Void, Error>?
+        defer {
+            timer?.cancel()
+            refresh.finish()
+        }
+        refresh.yield(nil)
+        for await runID in events {
+            timer?.cancel()
+            guard !Task.isCancelled else { return }
+            await history.load(app: appModel)
+            guard !Task.isCancelled, !appModel.isLocalChatFixtureEnabled else { return }
+            let missing = runID.map { id in history.runs?.contains { $0.runid == id } != true } ?? false
+            let delay: Duration = if history.loading || missing {
+                .milliseconds(750)
+            } else {
+                .seconds(history.failed ? 60 : 20)
+            }
+            timer = Task {
+                try await Task.sleep(for: delay)
+                refresh.yield(nil)
+            }
+        }
+    }
+
     func observeSessionEvents(appModel: NodeAppModel) async {
         self.shareDestinationsOwner = appModel
         var subscription: GatewayServerEventSubscription?
@@ -938,6 +968,7 @@ final class RootSidebarModel {
         await gateway.makeServerEventSubscription(bufferingNewest: 200, matching: { frame in
             switch frame.event {
             case "sessions.changed", "session.observer", "seqGap": true
+            case "cron": frame.payload?.dictionaryValue?["action"]?.stringValue == "finished"
             default: false
             }
         })
@@ -1009,6 +1040,10 @@ final class RootSidebarModel {
     }
 
     func handleSessionEvent(_ frame: EventFrame, appModel: NodeAppModel) async -> Bool {
+        if frame.event == "cron" {
+            self.homeRunEvents?.yield(frame.payload?.dictionaryValue?["runId"]?.stringValue)
+            return false
+        }
         if frame.event == "sessions.changed" || frame.event == "seqGap" {
             self.refreshHomeSessions()
         }
@@ -1020,6 +1055,9 @@ final class RootSidebarModel {
         }
         switch event {
         case let .sessionsChanged(change):
+            if change.phase == "end" || change.phase == "error" || change.reason == "run-settled" {
+                self.homeRunEvents?.yield(change.runId)
+            }
             if let key = change.sessionKey, key == "global",
                !ChatSessionSidebarModel.isSessionInActiveAgentScope(
                    key: key, agentID: change.agentId, activeAgentID: appModel.chatDeliveryAgentId)
@@ -1067,6 +1105,7 @@ final class RootSidebarModel {
                 to: self.sessions,
                 activeAgentId: appModel.chatDeliveryAgentId))
         case .seqGap:
+            self.homeRunEvents?.yield(nil)
             await self.refreshSessions(appModel: appModel)
             return true
         default:

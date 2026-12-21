@@ -150,13 +150,7 @@ struct AgentHomeView: View {
                         self.history = HomeRunHistory()
                         return
                     }
-                    while !Task.isCancelled {
-                        await self.history.load(app: self.app)
-                        if self.app.isLocalChatFixtureEnabled { return }
-                        do {
-                            try await Task.sleep(for: .seconds(self.history.failed ? 60 : 20))
-                        } catch { return }
-                    }
+                    await self.model.observeHomeRunHistory(self.history, appModel: self.app)
                 }
                 .navigationDestination(isPresented: self.$showsAllSessions) {
                     CommandSessionsScreen(

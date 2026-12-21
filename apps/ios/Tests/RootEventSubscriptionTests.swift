@@ -36,6 +36,21 @@ struct RootEventSubscriptionTests {
         }
     }
 
+    @Test func `Home only subscribes to finished automation events`() async {
+        let gateway = GatewayNodeSession()
+        let subscription = await RootSidebarModel.makeSessionEventSubscription(gateway: gateway)
+        for action in ["started", "finished", "scheduled"] {
+            await gateway._test_broadcastServerEvent(EventFrame(
+                type: "event", event: "cron", payload: AnyCodable(["action": action])))
+        }
+        subscription.cancel()
+        var actions: [String] = []
+        for await frame in subscription.events {
+            if let action = frame.payload?.dictionaryValue?["action"]?.stringValue { actions.append(action) }
+        }
+        #expect(actions == ["finished"])
+    }
+
     @Test(arguments: [false, true])
     func `root event subscriptions keep owner events through unrelated chat bursts`(operatorEvents: Bool) async {
         let gateway = GatewayNodeSession()
