@@ -9,14 +9,17 @@ struct AutomationsScreen: View {
     var gatewayID: String?
     var initialJobID: String?
     var scope: OpenClawChatSessionTarget?
+    var onCreated: (() -> Void)?
     @State private var client: AutomationGateway?
     @State private var resolved = false
     @State private var retry = 0
 
     var body: some View {
         Group {
-            if let client {
-                if let initialJobID {
+            if let client, self.onCreated == nil || client.canManage {
+                if let onCreated {
+                    AutomationEditor(gateway: client, agentID: self.app.chatAgentId) { _ in onCreated() }
+                } else if let initialJobID {
                     AutomationDetail(gateway: client, id: initialJobID, changed: {})
                 } else {
                     AutomationList(
@@ -206,13 +209,12 @@ private struct AutomationList: View {
             }
         }
         .sheet(isPresented: self.$showingEditor) {
-            AutomationEditor(gateway: self.gateway, agentID: self.agentID) { _ in self.introduced = true
+            AutomationEditor(gateway: self.gateway, agentID: self.agentID) { _ in
                 Task { await self.load() }
             }
         }
         .sheet(item: self.$example) { example in
             AutomationEditor(gateway: self.gateway, agentID: self.agentID, example: example) { _ in
-                self.introduced = true
                 Task { await self.load() }
             }
         }

@@ -574,6 +574,16 @@ public struct OpenClawChatSessionGroupsMutationResponse: Codable, Sendable, Equa
 }
 
 public struct OpenClawChatSessionEntry: Codable, Identifiable, Sendable, Hashable {
+    public struct ActivitySummary: Codable, Sendable, Hashable {
+        public let state: String
+        public let text: String?
+
+        public init(state: String, text: String?) {
+            self.state = state
+            self.text = text
+        }
+    }
+
     public struct CreatedActor: Codable, Sendable, Hashable {
         public let type: String
         public let id: String?
@@ -591,6 +601,7 @@ public struct OpenClawChatSessionEntry: Codable, Identifiable, Sendable, Hashabl
     public var displayName: String?
     public var derivedTitle: String?
     public var lastMessagePreview: String?
+    public var activitySummary: ActivitySummary?
     public var icon: String?
     public var channel: String?
     public var channelAvatarUrl: String?
@@ -691,7 +702,7 @@ public struct OpenClawChatSessionEntry: Codable, Identifiable, Sendable, Hashabl
     public var lastRunError: String?
     public var hasActiveRun: Bool?
     public var activeRunIds: [String]?
-    var lastRunId: String?
+    public var lastRunId: String?
     var yieldWaitReasons: [String]?
     public var hasActiveSubagentRun: Bool?
     public var subagentRunState: String?

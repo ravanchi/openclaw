@@ -15,6 +15,7 @@ struct RootSidebarRosterLoadingTests {
             let limit: Int
             let agentId: String?
             let includeAgentActivity: Bool?
+            let includeActivitySummary: Bool?
             let archived: Bool?
             let search: String?
             let includeDerivedTitles: Bool?
@@ -44,13 +45,25 @@ struct RootSidebarRosterLoadingTests {
             self.cronReplies.isEmpty ? "[]" : self.cronReplies.removeFirst()
         }
 
-        func record(_ message: URLSessionWebSocketTask.Message) throws -> Request {
-            let data: Data = switch message {
+        nonisolated static func auditParams(_ message: URLSessionWebSocketTask.Message)
+            throws -> AuditActivityListParams
+        {
+            struct AuditRequest: Decodable {
+                let params: AuditActivityListParams
+            }
+            return try JSONDecoder().decode(AuditRequest.self, from: self.data(message)).params
+        }
+
+        private nonisolated static func data(_ message: URLSessionWebSocketTask.Message) throws -> Data {
+            switch message {
             case let .data(value): value
             case let .string(value): Data(value.utf8)
             @unknown default: throw URLError(.cannotParseResponse)
             }
-            let request = try JSONDecoder().decode(Request.self, from: data)
+        }
+
+        func record(_ message: URLSessionWebSocketTask.Message) throws -> Request {
+            let request = try JSONDecoder().decode(Request.self, from: Self.data(message))
             self.values.append(request)
             return request
         }
@@ -95,7 +108,40 @@ struct RootSidebarRosterLoadingTests {
         }
     }
 
-    @Test func `home loads later agents and their main chats without optional activity support`() async throws {
+    @Test func `home orders upcoming automations across agents and hides them on disconnect`() async throws {
+        func job(_ id: String, agent: String, next: Int?, enabled: Bool = true) -> String {
+            let timing = next.map { #","nextRunAtMs":\#($0)"# } ?? ""
+            return #"""
+            {"id":"\#(id)","name":"\#(id)","agentId":"\#(agent)","enabled":\#(enabled),
+             "createdAtMs":1,"updatedAtMs":1,"schedule":{"kind":"every","everyMs":60000},
+             "sessionTarget":"isolated","wakeMode":"now","payload":{"kind":"agentTurn"},"state":{}\#(timing)}
+            """#
+        }
+        let jobs = [
+            job("later", agent: "alpha", next: 3000),
+            job("paused", agent: "alpha", next: 1500, enabled: false),
+            job("past", agent: "beta", next: 500),
+            job("unscheduled", agent: "beta", next: nil),
+            job("sooner", agent: "beta", next: 2000),
+        ].joined(separator: ",")
+        try await self.withGateway(
+            reply: { Self.page(offset: $0, total: 1, archived: false) },
+            cronReplies: [#"{"jobs":[\#(jobs)],"hasMore":false}"#])
+        {
+            appModel, requests in
+            let model = RootSidebarModel()
+            await model.refresh(appModel: appModel)
+            let now = Date(timeIntervalSince1970: 1)
+            let upcoming = model.upcomingHomeJobs(appModel: appModel, now: now)
+            #expect(upcoming.map(\.job.id) == ["sooner", "later"])
+            #expect(upcoming.map(\.nextRun.timeIntervalSince1970) == [2, 3])
+            #expect(await requests.methods.filter { $0 == "cron.list" }.count == 1)
+            appModel.apply(.dropped, to: .operator, route: nil)
+            #expect(model.upcomingHomeJobs(appModel: appModel, now: now).isEmpty)
+        }
+    }
+
+    @Test func `home requests cached recaps on every page across agents`() async throws {
         try await self.withGateway(reply: { offset in
             if offset == 0 {
                 return #"""
@@ -106,7 +152,8 @@ struct RootSidebarRosterLoadingTests {
             return #"""
             {"sessions":[
               {"key":"agent:research:main","agentId":"research","kind":"direct","hasActiveRun":true},
-              {"key":"agent:research:notes","kind":"direct","updatedAt":500}
+              {"key":"agent:research:notes","kind":"direct","updatedAt":500,
+               "activitySummary":{"state":"current","text":"Compared the interviews.","updatedAt":501}}
             ],"totalCount":3,"hasMore":false}
             """#
         }) { app, requests in
@@ -114,10 +161,194 @@ struct RootSidebarRosterLoadingTests {
             let snapshot = try await app.loadHomeSessions()
             #expect(snapshot.rows.map(\.key) == ["agent:alpha:main", "agent:research:main", "agent:research:notes"])
             #expect(snapshot.workingAgents == ["research"])
+            #expect(snapshot.rows.last?.activitySummary?.text == "Compared the interviews.")
             #expect(!snapshot.partial)
             let reads = await requests.values
             #expect(reads.map(\.params.offset) == [0, 1])
             #expect(reads.allSatisfy { $0.params.agentId == nil && $0.params.includeAgentActivity == nil })
+            #expect(reads.allSatisfy { $0.params.includeActivitySummary == true })
+            #expect(app.chatAgentId == "alpha")
+        }
+    }
+
+    @Test func `home retains sessions on gateways without cached recaps`() async throws {
+        try await self.withGateway(
+            reply: { Self.page(offset: $0, total: 2) },
+            listError: "invalid sessions.list params: at root: unexpected property 'includeActivitySummary'")
+        { app, requests in
+            app.gatewayAgents = [.init(id: "alpha")]
+            let snapshot = try await app.loadHomeSessions()
+            #expect(snapshot.rows.count == 2)
+            let reads = await requests.values
+            #expect(reads.map(\.params.includeActivitySummary) == [true, nil])
+            #expect(reads.allSatisfy { $0.params.ifRowsRevision == "" })
+        }
+    }
+
+    private nonisolated static func event(_ id: Int, started: Bool = false) -> String {
+        let action = started ? "started" : "finished"
+        let status = started ? "started" : "succeeded"
+        return #"""
+        {"schemaVersion":1,"eventType":"agent_run","kind":"agent_run","eventId":"event-\#(id)",
+         "sequence":\#(id),"sourceSequence":\#(id),"occurredAt":\#(id * 1000),"redaction":"metadata_only",
+         "actor":{"type":"agent","id":"beta"},"agentId":"beta","sessionKey":"agent:beta:main",
+         "runId":"run-\#(id)","action":"agent.run.\#(action)","status":"\#(status)"}
+        """#
+    }
+
+    @Test func `home receives finished runs before the fallback poll and retries late audit writes`() async throws {
+        let reads = Mutex(0)
+        @Sendable func auditReply(_: AuditActivityListParams) -> String {
+            let count = reads.withLock {
+                $0 += 1
+                return $0
+            }
+            if count < 3 { return #"{"events":[]}"# }
+            return #"{"events":[\#(Self.event(count - 2))]}"#
+        }
+        try await self.withGateway(reply: { _ in "[]" }, auditReply: auditReply, run: { app, _ in
+            let history = HomeRunHistory()
+            let model = RootSidebarModel()
+            let watch = Task { await model.observeHomeRunHistory(history, appModel: app) }
+            defer { watch.cancel() }
+            try await TestWait.observed("initial audit page") { history.runs != nil }
+            let start = ContinuousClock.now
+            for phase in ["start", "model", "end"] {
+                let frame = EventFrame(type: "event", event: "sessions.changed", payload: AnyCodable([
+                    "sessionKey": "agent:beta:main", "agentId": "beta", "runId": "run-1", "phase": phase,
+                ]))
+                _ = await model.handleSessionEvent(frame, appModel: app)
+                if phase != "end" { #expect(reads.withLock { $0 } == 1) }
+            }
+            try await TestWait.observed("finished chat after delayed audit write") {
+                history.runs?.first?.runid == "run-1"
+            }
+            try #require(start.duration(to: .now) < .seconds(10))
+            let cron = EventFrame(type: "event", event: "cron", payload: AnyCodable(["action": "finished"]))
+            _ = await model.handleSessionEvent(cron, appModel: app)
+            try await TestWait.observed("finished schedule") { history.runs?.first?.runid == "run-2" }
+            #expect(reads.withLock { $0 } == 4)
+        })
+    }
+
+    @Test func `home pages finished runs across agents and preserves older events on refresh`() async throws {
+        try await self.withGateway(reply: { _ in "[]" }, auditReply: { params in
+            #expect(params.kind?.value as? String == "agent_run")
+            #expect(params.agentid == nil)
+            #expect(params.limit == 40)
+            if let cursor = params.cursor {
+                #expect(cursor == "older")
+                return #"{"events":[\#(Self.event(2)),\#(Self.event(1))]}"#
+            }
+            return #"{"events":[\#(Self.event(3, started: true)),\#(Self.event(2))],"nextCursor":"older"}"#
+        }) { app, _ in
+            let history = HomeRunHistory()
+            await history.load(app: app)
+            #expect(history.runs?.map(\.eventid) == ["event-2"])
+            await history.load(app: app, older: true)
+            await history.load(app: app)
+            #expect(history.nextCursor == nil)
+            let runs = try #require(history.runs)
+            #expect(runs.map(\.eventid) == ["event-2", "event-1"])
+            var row = OpenClawChatSessionEntry(key: "agent:beta:main")
+            row.lastRunId = "run-2"
+            row.activitySummary = .init(state: "current", text: "Latest recap.")
+            let items = HomeActivity.timeline(runs, sessions: [row], jobs: [], app: app)
+            #expect(items.map(\.date.timeIntervalSince1970) == [2, 1])
+            #expect(items.map(\.recap) == ["Latest recap.", nil])
+            row.incognito = true
+            #expect(HomeActivity.timeline(runs, sessions: [row], jobs: [], app: app).isEmpty)
+        }
+    }
+
+    @Test func `unavailable audit history allows recent chat fallback`() async throws {
+        try await self.withGateway(reply: { _ in "[]" }) { app, _ in
+            let history = HomeRunHistory()
+            await history.load(app: app)
+            #expect(history.failed)
+            #expect(history.runs == nil)
+        }
+    }
+
+    @Test func `activity uses the last activity time and only current summaries`() throws {
+        var row = OpenClawChatSessionEntry(key: "agent:alpha:main")
+        row.updatedAt = 9000
+        row.lastActivityAt = 5000
+        row.activitySummary = .init(state: "current", text: "  Compared the interviews. ")
+        let entry = try #require(HomeActivity(row, waiting: []))
+        #expect(entry.date == Date(timeIntervalSince1970: 5))
+        #expect(entry.recap == "Compared the interviews.")
+        for state in ["stale", "updating", "unavailable"] {
+            row.activitySummary = .init(state: state, text: "Previous results.")
+            let fallback = try #require(HomeActivity(row, waiting: []))
+            #expect(fallback.recap == nil)
+        }
+        row.activitySummary = nil
+        row.lastActivityAt = nil
+        #expect(HomeActivity(row, waiting: [])?.date == Date(timeIntervalSince1970: 9))
+        #expect(HomeActivity(row, waiting: [row.key]) == nil)
+        row.hasActiveSubagentRun = true
+        #expect(HomeActivity(row, waiting: []) == nil)
+        row.hasActiveSubagentRun = false
+        row.incognito = true
+        #expect(HomeActivity(row, waiting: []) == nil)
+    }
+
+    @Test func `home times only the active run with a valid start`() {
+        let now = Date(timeIntervalSince1970: 20)
+        var row = OpenClawChatSessionEntry(key: "agent:research:main")
+        row.hasActiveRun = true
+        row.updatedAt = 19000
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+        row.startedAt = 10000
+        #expect(HomeActivity.runStart(for: row, now: now) == Date(timeIntervalSince1970: 10))
+        row.endedAt = 12000
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+        row.startedAt = 21000
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+        row.startedAt = 15000
+        row.hasActiveRun = false
+        row.hasActiveSubagentRun = true
+        #expect(HomeActivity.runStart(for: row, now: now) == nil)
+    }
+
+    @Test func `home receives live progress for other agents without reloading sessions`() async throws {
+        let run = Mutex("launch")
+        try await self.withGateway(reply: { _ in
+            let id = run.withLock { $0 }
+            return #"""
+            {"sessions":[{"key":"agent:research:main","agentId":"research","hasActiveRun":true,"activeRunIds":["\#(id)"]}]}
+            """#
+        }) { app, requests in
+            app.gatewayAgents = [.init(id: "alpha"), .init(id: "research")]
+            let model = RootSidebarModel()
+            let (snapshots, updates) = AsyncStream<HomeSessions>.makeStream()
+            var iterator = snapshots.makeAsyncIterator()
+            let watch = Task {
+                await model.observeHomeSessions(appModel: app) { updates.yield($0) }
+            }
+            defer { watch.cancel() }
+            _ = await iterator.next()
+            let digest = SessionObserverDigest(
+                sessionkey: "agent:research:main",
+                runid: "launch",
+                revision: 2,
+                updatedat: 500,
+                headline: "Checking the calendar",
+                health: .onTrack)
+            let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(digest))
+            _ = await model.handleSessionEvent(EventFrame(
+                type: "event", event: "session.observer", payload: AnyCodable(payload)), appModel: app)
+            let live = await iterator.next()
+            #expect(live?.rows.first?.observerDigest?.headline == "Checking the calendar")
+            #expect(await requests.values.count == 1)
+            model.refreshHomeSessions()
+            let refreshed = await iterator.next()
+            #expect(refreshed?.rows.first?.observerDigest?.headline == "Checking the calendar")
+            run.withLock { $0 = "replacement" }
+            model.refreshHomeSessions()
+            let replaced = await iterator.next()
+            #expect(replaced?.rows.first?.observerDigest == nil)
             #expect(app.chatAgentId == "alpha")
         }
     }
@@ -363,6 +594,7 @@ struct RootSidebarRosterLoadingTests {
     private func withGateway(
         reply: @escaping @Sendable (Int) async -> String,
         cronReplies: [String] = [],
+        auditReply: (@Sendable (AuditActivityListParams) -> String)? = nil,
         searchReply: (@Sendable (String) async -> String)? = nil,
         subscribeEvent: String? = nil,
         listError: String? = nil,
@@ -378,6 +610,8 @@ struct RootSidebarRosterLoadingTests {
                     let id = try #require(GatewayWebSocketTestSupport.requestID(from: message))
                     let payload = if method == "cron.list" {
                         await requests.nextCronReply()
+                    } else if method == "audit.activity.list", let auditReply {
+                        try auditReply(Requests.auditParams(message))
                     } else if method == "usage.cost" {
                         #"{"daily":[],"totals":{"totalCost":1}}"#
                     } else {
@@ -391,7 +625,9 @@ struct RootSidebarRosterLoadingTests {
                     return
                 }
                 let request = try await requests.record(message)
-                if let listError, request.params.ifRowsRevision != nil {
+                if let listError, listError.contains("includeActivitySummary")
+                    ? request.params.includeActivitySummary == true : request.params.ifRowsRevision != nil
+                {
                     socket.emitReceiveSuccess(.data(Data(
                         #"{"type":"res","id":"\#(request.id)","ok":false,"error":{"code":"INVALID_REQUEST","message":"\#(listError)"}}"#
                             .utf8)))

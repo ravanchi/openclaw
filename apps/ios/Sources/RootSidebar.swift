@@ -22,6 +22,7 @@ struct RootSidebar: View {
     let openPagesEditor: () -> Void
     let openSearch: () -> Void
     var drawerFooterBottomInset: CGFloat = 0
+    var sessionsOnly = false
 
     var body: some View {
         let categories = self.sessionCategories
@@ -38,8 +39,10 @@ struct RootSidebar: View {
         ScrollView {
             // Keep sections mounted when the keyboard pushes a row with a presented menu out of view.
             VStack(alignment: .leading, spacing: 16) {
-                self.pagesSection(approvals: rowPass.approvals)
-                    .padding(.top, 2)
+                if !self.sessionsOnly {
+                    self.pagesSection(approvals: rowPass.approvals)
+                        .padding(.top, 2)
+                }
                 self.sessionArea(rowPass: rowPass)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,10 +54,24 @@ struct RootSidebar: View {
         .modifier(RootSidebarPullToSearchTracking(tracker: self.pullToSearch, openSearch: self.openSearch))
         .safeAreaBar(edge: .top, spacing: 0) {
             self.agentHeader
+                .accessibilityHidden(!self.isSidebarVisible)
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
             // Search opens full screen over the sidebar, so the footer never rides up with the keyboard.
-            self.footer.padding(.bottom, self.drawerFooterBottomInset)
+            if self.sessionsOnly {
+                HStack {
+                    self.viewAllSessionsButton
+                        .fixedSize(horizontal: true, vertical: false)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                    Spacer(minLength: 0)
+                    self.newChatButton
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, self.drawerFooterBottomInset)
+                .accessibilityHidden(!self.isSidebarVisible)
+            } else {
+                self.footer.padding(.bottom, self.drawerFooterBottomInset)
+            }
         }
         .task(id: self.appModel.chatViewModelIdentityID) {
             await self.appModel.sessionGroups.refresh(appModel: self.appModel)
@@ -299,27 +316,31 @@ struct RootSidebar: View {
                     }
                 }
 
-                if showsAllSessions {
-                    Button {
-                        self.selectSidebarDestination(.sessions)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(String(localized: "View all"))
-                                .font(OpenClawType.subheadMedium)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(OpenClawSidebarPalette.muted)
-                    .accessibilityIdentifier("RootTabs.Sidebar.ViewAllSessions")
+                if showsAllSessions, !self.sessionsOnly {
+                    self.viewAllSessionsButton
                 }
             }
         }
+    }
+
+    private var viewAllSessionsButton: some View {
+        Button {
+            self.selectSidebarDestination(.sessions)
+        } label: {
+            HStack(spacing: 5) {
+                Text(String(localized: "View all"))
+                    .font(OpenClawType.subheadMedium)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(OpenClawSidebarPalette.muted)
+        .accessibilityIdentifier("RootTabs.Sidebar.ViewAllSessions")
     }
 
     private func pagesSection(approvals: [OpenClawChatAttentionRequest]) -> some View {
@@ -811,18 +832,26 @@ private struct RootSidebarAgentIdentity: View {
 struct RootSidebarPagesEditor: View {
     @Environment(NodeAppModel.self) private var appModel
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .footnote) private var tileWidth: CGFloat = 98
     @AppStorage(RootTabs.pinnedSidebarPagesStorageKey) private var pinnedPagesStorage: String = ""
 
     let onSelect: (RootTabs.SidebarDestination) -> Void
     var presentedAsSheet = true
-    var isMoreTab = false
+    var phoneLayout: Binding<PhoneTabLayout>?
 
     private var pinnedPages: [RootTabs.SidebarDestination] {
         RootTabs.pinnedSidebarPages(from: self.pinnedPagesStorage)
     }
 
+    private var pages: [RootTabs.SidebarDestination] {
+        RootTabs.pinnableSidebarPages.filter { $0 != .desktop || self.appModel.isDesktopObserveAvailable }
+    }
+
     var body: some View {
-        if self.presentedAsSheet {
+        if let phoneLayout {
+            self.pageGrid(layout: phoneLayout)
+                .tint(.primary)
+        } else if self.presentedAsSheet {
             NavigationStack {
                 self.pageList
                     .toolbar {
@@ -845,29 +874,105 @@ struct RootSidebarPagesEditor: View {
 
     private var pageList: some View {
         List {
-            if self.isMoreTab {
-                Section {
-                    RootSidebarGatewayControl(showsName: true, fallbackName: RootSidebar.gatewayName(
-                        serverName: self.appModel.gatewayServerName,
-                        remoteAddress: self.appModel.gatewayRemoteAddress))
-                    {
-                        self.onSelect(.gateway)
-                    }
-                    self.pageRow(.settings)
-                        .accessibilityIdentifier("RootTabs.Sidebar.Destination.settings")
-                }
-            }
-            ForEach(RootTabs.pinnableSidebarPages
-                .filter { $0 != .desktop || self.appModel.isDesktopObserveAvailable })
-            { destination in
+            ForEach(self.pages) { destination in
                 self.pageRow(destination)
                     .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 8))
             }
         }
         .listStyle(.insetGrouped)
         .contentMargins(.top, 4, for: .scrollContent)
-        .navigationTitle(self.isMoreTab ? String(localized: "More") : String(localized: "Pages"))
+        .navigationTitle(String(localized: "Pages"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func pageGrid(layout: Binding<PhoneTabLayout>) -> some View {
+        ScrollView {
+            let column = GridItem(.adaptive(minimum: self.tileWidth), spacing: 12, alignment: .top)
+            LazyVGrid(columns: [column], spacing: 28) {
+                ForEach(self.pages) { destination in
+                    self.pageTile(destination, layout: layout)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 24)
+        }
+        .background(OpenClawBrand.canvas)
+        .navigationTitle(String(localized: "More"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                RootSidebarGatewayControl(fallbackName: RootSidebar.gatewayName(
+                    serverName: self.appModel.gatewayServerName,
+                    remoteAddress: self.appModel.gatewayRemoteAddress))
+                {
+                    self.onSelect(.gateway)
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .topBarTrailing) {
+                let settings = RootTabs.SidebarDestination.settings
+                Button(settings.sidebarTitle, systemImage: settings.systemImage) {
+                    self.onSelect(.settings)
+                }
+                .accessibilityIdentifier("RootTabs.Sidebar.Destination.settings")
+            }
+        }
+    }
+
+    private func pageTile(_ destination: RootTabs.SidebarDestination, layout: Binding<PhoneTabLayout>) -> some View {
+        let pinned = self.pinnedPages.contains(destination)
+        let action = pinned ? String(localized: "Unpin") : String(localized: "Pin")
+        let inBar = layout.wrappedValue.pages.contains(destination)
+        return Button {
+            self.onSelect(destination)
+        } label: {
+            VStack(spacing: 10) {
+                Image(systemName: destination.phoneTabIcon)
+                    .font(.system(size: 28, weight: .medium))
+                    .frame(width: 68, height: 68)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 19))
+                    .overlay(alignment: .topTrailing) {
+                        if pinned {
+                            Image(systemName: "pin.circle.fill")
+                                .font(.system(size: 19))
+                                .foregroundStyle(OpenClawBrand.canvas, OpenClawBrand.textStrong)
+                                .background(OpenClawBrand.canvas, in: Circle())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                Text(verbatim: destination.phoneTabTitle)
+                    .font(OpenClawType.footnoteMedium)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(OpenClawBrand.textStrong)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(pinned ? String(localized: "Pinned") : String(localized: "Not pinned"))
+        .accessibilityAction(named: Text(verbatim: action)) { self.togglePinnedPage(destination) }
+        .draggable(PhoneTabDrag(page: destination.rawValue)) {
+            Image(systemName: destination.phoneTabIcon)
+                .font(OpenClawType.title2)
+                .frame(width: 50, height: 50)
+                .glassEffect(.regular, in: .circle)
+        }
+        .contextMenu {
+            if inBar {
+                Button("Remove from Tab Bar", systemImage: "minus.circle") {
+                    layout.wrappedValue.remove(destination)
+                }
+            } else if layout.wrappedValue.hasSpace {
+                Button("Add to Tab Bar", systemImage: "plus.circle") {
+                    _ = layout.wrappedValue.place(destination)
+                }
+            }
+            Button(action, systemImage: pinned ? "pin.slash" : "pin") {
+                self.togglePinnedPage(destination)
+            }
+        }
     }
 
     private func togglePinnedPage(_ destination: RootTabs.SidebarDestination) {
@@ -887,8 +992,7 @@ struct RootSidebarPagesEditor: View {
                 self.onSelect(destination)
             } label: {
                 Label {
-                    Text(destination == .sessions && self.isMoreTab ? String(localized: "All Sessions") : destination
-                        .sidebarTitle)
+                    Text(destination.sidebarTitle)
                         .font(SettingsType.label)
                 } icon: {
                     NativeSettingsRowIcon(systemName: RootSidebarIcon.symbolName(for: destination))
@@ -898,23 +1002,21 @@ struct RootSidebarPagesEditor: View {
             }
             .buttonStyle(.plain)
 
-            if destination != .settings {
-                Button {
-                    self.togglePinnedPage(destination)
-                } label: {
-                    Image(systemName: isPinned ? "pin.fill" : "pin")
-                        .font(SettingsType.label)
-                        .foregroundStyle(isPinned ? OpenClawSidebarPalette.text : OpenClawSidebarPalette.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(destination.sidebarTitle)
-                .accessibilityValue(
-                    isPinned
-                        ? String(localized: "Pinned")
-                        : String(localized: "Not pinned"))
+            Button {
+                self.togglePinnedPage(destination)
+            } label: {
+                Image(systemName: isPinned ? "pin.fill" : "pin")
+                    .font(SettingsType.label)
+                    .foregroundStyle(isPinned ? OpenClawSidebarPalette.text : OpenClawSidebarPalette.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(destination.sidebarTitle)
+            .accessibilityValue(
+                isPinned
+                    ? String(localized: "Pinned")
+                    : String(localized: "Not pinned"))
         }
     }
 }

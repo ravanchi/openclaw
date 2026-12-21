@@ -537,6 +537,40 @@ extension ScreenshotFixtureMode {
     /// One clock for the fixture, so repeated reads return equal rows and requests.
     static let sessionStatesStart = Date()
 
+    static func homeRunHistory(cursor: String?) -> AuditActivityListResult {
+        func event(_ sequence: Int, _ minutes: Int, _ key: String, _ status: String, agent: String = "main")
+            -> AuditActivityEventV1
+        {
+            .agentRun(.init(
+                eventtype: "agent_run",
+                schemaversion: 1,
+                eventid: "event-\(sequence)",
+                sequence: sequence,
+                sourcesequence: sequence,
+                occurredat: Int(Self.sessionStatesStart.timeIntervalSince1970 * 1000) - minutes * 60000,
+                redaction: "metadata_only",
+                actor: ["type": AnyCodable("agent"), "id": AnyCodable(agent)],
+                agentid: agent,
+                sessionkey: "agent:\(agent):\(key)",
+                runid: "run-\(sequence)",
+                kind: "agent_run",
+                action: AnyCodable("agent.run.finished"),
+                status: AnyCodable(status)))
+        }
+        if ProcessInfo.processInfo.arguments.contains("--openclaw-automations-long-list") {
+            return .init(events: [event(7, 30, "cron:brief:run:7", "succeeded", agent: "research")])
+        }
+        guard self.sessionStatesEnabled else { return .init(events: []) }
+        if cursor != nil { return .init(events: [event(1, 1500, "notes", "succeeded", agent: "research")]) }
+        return .init(events: [
+            event(6, 2, "notes", "succeeded", agent: "research"),
+            event(5, 6, "rows-screens", "timed_out"),
+            event(4, 16, "notes", "cancelled", agent: "research"),
+            event(3, 43, "rows-rate-limit", "failed"),
+            event(2, 74, "rows-avatar", "succeeded"),
+        ], nextcursor: "2")
+    }
+
     static func sessionStateRows(now: Date = Self.sessionStatesStart) -> [OpenClawChatSessionEntry] {
         let nowMs = now.timeIntervalSince1970 * 1000
         var rank = 0.0
@@ -559,10 +593,24 @@ extension ScreenshotFixtureMode {
                 $0.key = "agent:research:main"
                 $0.agentId = "research"
                 $0.hasActiveRun = true
+                $0.startedAt = nowMs - 183_000
+                $0.activeRunIds = ["launch"]
+                $0.observerDigest = .init(
+                    agentId: "research",
+                    runId: "launch",
+                    revision: 1,
+                    updatedAt: nowMs,
+                    headline: "Checking the release calendar for conflicts.",
+                    health: "on-track")
             },
             fixtureSession("notes", "Interview notes") {
                 $0.key = "agent:research:notes"
                 $0.agentId = "research"
+                $0.lastRunId = "run-6"
+                $0.status = "done"
+                $0.activitySummary = .init(
+                    state: "current",
+                    text: "Compared five interviews and identified three ways to simplify onboarding.")
             },
             fixtureSession(
                 "rows-spinner",
@@ -571,6 +619,7 @@ extension ScreenshotFixtureMode {
             fixtureSession("rows-approval-plain", "Rotate the staging keys"),
             fixtureSession("rows-screens", "Map the OpenClaw screens") {
                 $0.status = "timeout"
+                $0.activitySummary = .init(state: "stale", text: "An earlier map is ready.")
                 $0.unread = true
                 $0.lastRunError = "Request timed out before a response was generated. Please try again, " +
                     "or increase `agents.defaults.timeoutSeconds` in your config."
@@ -585,7 +634,10 @@ extension ScreenshotFixtureMode {
                 $0.status = "failed"
                 $0.unread = true
             },
-            fixtureSession("rows-mapping", "iOS mapping, tempbook") { $0.hasActiveRun = true },
+            fixtureSession("rows-mapping", "iOS mapping, tempbook") {
+                $0.hasActiveRun = true
+                $0.startedAt = nowMs - 720_000
+            },
             fixtureSession("rows-icons", "⏳ Redo the OpenClaw icons") { $0.hasActiveRun = true },
             fixtureSession("rows-boards", "📐 PRINCIPAL - Boards / Designer") {
                 $0.hasActiveRun = true

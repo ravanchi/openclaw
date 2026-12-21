@@ -831,6 +831,38 @@ struct RootTabsPresentationTests {
         #expect(!hidden.isObserverVisible)
     }
 
+    @Test func `phone tab drops preserve core tabs and replace or reorder only custom pages`() {
+        var layout = PhoneTabLayout(storage: "", desktopAvailable: false)
+        #expect(layout.tabs == [.home, .chat, .more])
+        for page in [PhoneTabLayout.Page.settings, .chat, .desktop] {
+            let accepted = layout.place(page)
+            #expect(!accepted)
+        }
+        _ = layout.place(.files)
+        let duplicate = layout.place(.files)
+        #expect(!duplicate)
+        _ = layout.place(.usage, on: .chat)
+        let replacedHome = layout.place(.cron, on: .home)
+        #expect(!replacedHome)
+        #expect(layout.tabs == [.home, .chat, .page(.usage), .page(.files), .more])
+        _ = layout.place(.cron, on: .page(.files))
+        #expect(layout.pages == [.usage, .cron])
+        _ = layout.place(.usage, on: .page(.cron))
+        #expect(layout.pages == [.cron, .usage])
+        let restored = PhoneTabLayout(storage: layout.storage, desktopAvailable: false)
+        #expect(restored.tabs == layout.tabs)
+        layout.remove(.usage)
+        #expect(layout.tabs == [.home, .chat, .page(.cron), .more])
+    }
+
+    @Test func `phone tabs ignore stale duplicates and unavailable pages`() {
+        var layout = PhoneTabLayout(storage: "chat,bogus,usage,usage,desktop,files", desktopAvailable: false)
+        #expect(layout.pages == [.usage])
+        #expect(PhoneTabLayout(storage: layout.storage, desktopAvailable: true).pages == [.usage, .desktop])
+        _ = layout.place(.sessions)
+        #expect(layout.pages == [.usage, .sessions])
+    }
+
     @Test func `pinned pages storage round trips and preserves pin order`() {
         #expect(RootTabs.defaultPinnedSidebarPages == [.sessions, .cron, .usage])
         #expect(RootTabs.pinnedSidebarPages(from: "") == RootTabs.defaultPinnedSidebarPages)

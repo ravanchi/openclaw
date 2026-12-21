@@ -4,9 +4,119 @@ import OpenClawProtocol
 import SwiftUI
 
 extension NodeAppModel {
+    func homeAgentID(for job: CronJob) -> String? {
+        job.agentid?.trimmedNonEmpty ?? OpenClawChatSessionKey.agentID(from: job.sessionkey) ??
+            self.gatewayDefaultAgentId
+    }
+
     var homeQuestions: [OpenClawChatAttentionRequest] {
         guard self.chatPresentation.isCurrent(appModel: self) else { return [] }
         return self.chatPresentation.viewModel?.pendingQuestionAttentionRequests ?? []
+    }
+}
+
+struct HomeActivity: Identifiable {
+    enum Source {
+        case chat(OpenClawChatSessionEntry)
+        case automation(CronJob)
+    }
+
+    let source: Source
+    let date: Date
+    let run: AuditActivityAgentRunV1?
+
+    var id: String {
+        if let run { return run.eventid }
+        switch self.source {
+        case let .chat(session): return session.key
+        case let .automation(job): return job.id
+        }
+    }
+
+    init?(_ session: OpenClawChatSessionEntry, waiting: Set<String>) {
+        guard !session.isIncognitoSession, !SessionListGrouping.isWorking(session),
+              !waiting.contains(session.key),
+              let ms = session.lastActivityAt ?? session.updatedAt, ms > 0 else { return nil }
+        self.source = .chat(session)
+        self.run = nil
+        self.date = Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    private init(run: AuditActivityAgentRunV1, source: Source) {
+        self.run = run
+        self.source = source
+        self.date = Date(timeIntervalSince1970: Double(run.occurredat) / 1000)
+    }
+
+    @MainActor static func timeline(
+        _ runs: [AuditActivityAgentRunV1],
+        sessions: [OpenClawChatSessionEntry],
+        jobs: [CronJob],
+        app: NodeAppModel) -> [Self]
+    {
+        guard !runs.isEmpty else { return [] }
+        let byKey = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(grouping: sessions.filter { $0.sessionId != nil }, by: \.sessionId)
+        return runs.compactMap { run in
+            if let key = run.sessionkey {
+                let parts = key.split(separator: ":", omittingEmptySubsequences: false)
+                let base = parts.first == "agent" ? parts.dropFirst(2) : parts[...]
+                if base.first == "cron" {
+                    guard let id = base.dropFirst().first, let job = jobs.first(where: { $0.id == id }),
+                          app.homeAgentID(for: job) == run.agentid,
+                          parts.first != "agent" || OpenClawChatSessionKey.agentID(from: key) == run.agentid
+                    else { return nil }
+                    return Self(run: run, source: .automation(job))
+                }
+            }
+            let session: OpenClawChatSessionEntry?
+            if let key = run.sessionkey {
+                session = byKey[key]
+            } else if let id = run.sessionid, let matches = byID[id], matches.count == 1 {
+                session = matches.first
+            } else {
+                return nil
+            }
+            guard let session, !session.isIncognitoSession,
+                  run.sessionid == nil || run.sessionid == session.sessionId,
+                  app.homeAgentID(for: session) == run.agentid
+            else { return nil }
+            return Self(run: run, source: .chat(session))
+        }
+    }
+
+    static func runStart(for session: OpenClawChatSessionEntry, now: Date = .now) -> Date? {
+        guard session.hasActiveRun == true, session.status != "queued",
+              let ms = session.startedAt, ms > 0, ms <= now.timeIntervalSince1970 * 1000,
+              (session.endedAt ?? 0) < ms else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    var recap: String? {
+        guard case let .chat(session) = self.source,
+              !SessionListGrouping.isWorking(session),
+              self.run == nil || session.lastRunId == self.run?.runid,
+              let summary = session.activitySummary, summary.state == "current" else { return nil }
+        return summary.text?.trimmedNonEmpty
+    }
+
+    var outcome: String {
+        let status: String? = if let run {
+            run.status.value as? String
+        } else if case let .chat(session) = self.source {
+            session.status
+        } else {
+            nil
+        }
+        return switch status {
+        case "done", "succeeded": String(localized: "Completed")
+        case "failed": String(localized: "Failed")
+        case "timeout", "timed_out": String(localized: "Timed out")
+        case "blocked": String(localized: "Blocked")
+        case "cancelled": String(localized: "Cancelled")
+        case "interrupted", "killed": String(localized: "Stopped")
+        default: String(localized: "Updated")
+        }
     }
 }
 
@@ -16,9 +126,13 @@ struct AgentHomeView: View {
     @ScaledMetric(relativeTo: .subheadline) private var agentCardMinHeight: CGFloat = 54
     @AppStorage(RootTabs.pinnedSidebarPagesStorageKey) private var pinnedPages = ""
     @State private var roster: HomeSessions?
+    @State private var history = HomeRunHistory()
+    @State private var activityLimit = 6
     @State private var showsCreateAgent = false
+    @State private var showsCreateAutomation = false
     @Binding var showsAllSessions: Bool
     @State private var jobID: String?
+    @State private var automationLimit = 3
 
     let model: RootSidebarModel
     let bottomInset: CGFloat
@@ -30,6 +144,14 @@ struct AgentHomeView: View {
         let agentIDs = self.scenePhase == .active ? self.observedAgents : nil
         NavigationStack {
             self.content
+                .task(id: agentIDs) {
+                    guard let agentIDs else { return }
+                    guard !agentIDs.isEmpty else {
+                        self.history = HomeRunHistory()
+                        return
+                    }
+                    await self.model.observeHomeRunHistory(self.history, appModel: self.app)
+                }
                 .navigationDestination(isPresented: self.$showsAllSessions) {
                     CommandSessionsScreen(
                         sidebarModel: self.model,
@@ -47,6 +169,11 @@ struct AgentHomeView: View {
         .sheet(isPresented: self.$showsCreateAgent) {
             CreateAgentSheet { self.selectDestination(.chat) }
         }
+        .sheet(isPresented: self.$showsCreateAutomation) {
+            AutomationsScreen(gatewayID: self.app.chatTranscriptCacheGatewayID, onCreated: {
+                Task { await self.model.refresh(appModel: self.app) }
+            })
+        }
         .task(id: agentIDs) {
             guard let agentIDs else { return }
             guard !agentIDs.isEmpty else {
@@ -63,7 +190,8 @@ struct AgentHomeView: View {
             .sorted { $0.createdAtMs < $1.createdAtMs }
         let failures = self.model.failedHomeJobs(appModel: self.app)
         let recent = self.visibleSessions
-        let working = recent.filter { SessionListGrouping.isWorking($0) }
+        let live = self.app.isOperatorGatewayConnected || self.app.isLocalChatFixtureEnabled
+        let working = live ? recent.filter { !$0.isIncognitoSession && SessionListGrouping.isWorking($0) } : []
         return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 self.header
@@ -75,48 +203,19 @@ struct AgentHomeView: View {
                 }
                 if !working.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        self.heading(String(localized: "Currently working"), count: working.count)
-                        self.sessionRows(working, identifier: "Home.Working")
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        self.heading(String(localized: "Recent sessions"))
-                        Spacer()
-                        Button {
-                            self.selectDestination(.sessions)
-                        } label: {
-                            Text(String(localized: "All sessions"))
-                                .font(OpenClawType.subheadSemiBold)
-                                .foregroundStyle(OpenClawBrand.textSecondary)
-                                .frame(minHeight: 44)
-                        }
-                        .accessibilityIdentifier("Home.AllSessions")
-                    }
-                    if self.roster?.partial ?? (self.model.sessionErrorText != nil) {
-                        Text(String(localized: "Some sessions couldn’t load. Pull down to retry."))
-                            .font(OpenClawType.footnote)
-                            .foregroundStyle(OpenClawBrand.textSecondary)
-                    }
-                    if recent.isEmpty {
-                        if self.model.isRefreshing {
-                            ProgressView().frame(maxWidth: .infinity)
-                        } else {
-                            Button {
-                                self.selectDestination(.chat)
-                            } label: {
-                                self.row(
-                                    agentID: self.app.chatAgentId,
-                                    title: String(localized: "Open chat"),
-                                    subtitle: self.app.chatAgentName)
+                        self.heading(String(localized: "Happening now"), count: working.count)
+                        VStack(spacing: 0) {
+                            ForEach(working, id: \.key) { session in
+                                self.sessionRow(session)
+                                    .accessibilityIdentifier("Home.Working.\(session.key)")
+                                if session.key != working.last?.key { Divider().padding(.leading, 62) }
                             }
-                            .accessibilityIdentifier("Home.OpenChat")
-                            .homePanel()
                         }
-                    } else {
-                        self.sessionRows(Array(recent.prefix(6)), identifier: "Home.Session")
+                        .homePanel()
                     }
                 }
+                self.activity(recent, waiting: Set(requests.compactMap(\.sessionKey)))
+                self.automations
                 self.shortcuts
             }
             .padding(.horizontal, 18)
@@ -134,13 +233,13 @@ struct AgentHomeView: View {
             await self.model.refresh(appModel: self.app)
             await self.app.refreshPendingApprovalInbox()
             self.model.refreshHomeSessions()
+            await self.history.load(app: self.app)
         }
     }
 
     private var observedAgents: [String] {
         guard self.app.isOperatorGatewayConnected || self.app.isScreenshotFixtureModeEnabled else { return [] }
-        let agents = self.app.displayAgents
-        return agents.count > 1 ? agents.map(\.id) : []
+        return self.app.displayAgents.map(\.id)
     }
 
     private var visibleSessions: [OpenClawChatSessionEntry] {
@@ -156,27 +255,227 @@ struct AgentHomeView: View {
         }
     }
 
+    private func activity(_ sessions: [OpenClawChatSessionEntry], waiting: Set<String>) -> some View {
+        let fallback = self.history.runs == nil && (self.history.failed || self.observedAgents.isEmpty)
+        let entries = fallback
+            ? Array(sessions.lazy.compactMap { HomeActivity($0, waiting: waiting) }.prefix(6))
+            : HomeActivity.timeline(
+                self.history.runs ?? [],
+                sessions: sessions,
+                jobs: self.model.homeJobs(appModel: self.app),
+                app: self.app)
+        let days = Dictionary(grouping: entries.prefix(self.activityLimit)) {
+            Calendar.current.startOfDay(for: $0.date)
+        }
+        let partial = self.roster?.partial ?? (self.model.sessionErrorText != nil)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                self.heading(fallback ? String(localized: "Recent sessions") : String(localized: "Activity"))
+                Spacer()
+                Button {
+                    self.selectDestination(.sessions)
+                } label: {
+                    Text(String(localized: "All sessions"))
+                        .font(OpenClawType.subheadSemiBold)
+                        .foregroundStyle(OpenClawBrand.textSecondary)
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("Home.AllSessions")
+            }
+            if fallback, self.history.failed {
+                Text(String(localized: "Run history unavailable. Pull down to retry."))
+                    .font(OpenClawType.footnote)
+                    .foregroundStyle(OpenClawBrand.textSecondary)
+            } else if partial || self.history.failed {
+                Text(String(localized: "Some activity couldn’t load. Pull down to retry."))
+                    .font(OpenClawType.footnote)
+                    .foregroundStyle(OpenClawBrand.textSecondary)
+            }
+            if days.isEmpty, !partial, !self.history.failed {
+                if self.model.isRefreshing || (!fallback && (self.roster == nil || self.history.runs == nil)) {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else if self.history.nextCursor == nil {
+                    Text(String(localized: "No recent activity"))
+                        .font(OpenClawType.subhead)
+                        .foregroundStyle(OpenClawBrand.textSecondary)
+                }
+            }
+            ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                Text(verbatim: Self.activityDay(day))
+                    .font(OpenClawType.captionSemiBold)
+                    .foregroundStyle(OpenClawBrand.textSecondary)
+                    .accessibilityAddTraits(.isHeader)
+                let entries = days[day] ?? []
+                VStack(spacing: 0) {
+                    ForEach(entries) { entry in
+                        self.activityRow(entry)
+                            .accessibilityIdentifier("Home.Activity.\(entry.id)")
+                        if entry.id != entries.last?.id { Divider().padding(.leading, 62) }
+                    }
+                }
+                .homePanel()
+            }
+            if entries.count > self.activityLimit || self.history.nextCursor != nil {
+                self.showMore {
+                    if entries.count > self.activityLimit {
+                        self.activityLimit += 6
+                    } else {
+                        Task {
+                            await self.history.load(app: self.app, older: true)
+                            if !self.history.failed { self.activityLimit += 6 }
+                        }
+                    }
+                }
+                .disabled(self.history.loading)
+                .accessibilityIdentifier("Home.ActivityMore")
+            }
+        }
+    }
+
+    private func showMore(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(String(localized: "Show more"))
+                .font(OpenClawType.subheadSemiBold)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
+    @ViewBuilder private func activityRow(_ entry: HomeActivity) -> some View {
+        switch entry.source {
+        case let .chat(session):
+            self.sessionRow(session, activity: entry)
+        case let .automation(job):
+            Button {
+                self.jobID = job.id
+            } label: {
+                let time = entry.date.formatted(date: .omitted, time: .shortened)
+                let agent = self.app.homeAgentID(for: job)
+                self.row(
+                    agentID: agent,
+                    title: job.displayname ?? job.name,
+                    subtitle: self.caption("\(entry.outcome) · \(time)", agent: agent))
+            }
+        }
+    }
+
+    private static func activityDay(_ day: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return String(localized: "Today") }
+        if calendar.isDateInYesterday(day) { return String(localized: "Yesterday") }
+        return day.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func sessionRow(_ session: OpenClawChatSessionEntry, activity: HomeActivity? = nil) -> some View {
+        let state = activity?.outcome ?? (session.hasActiveRun == true
+            ? String(localized: "Working") : String(localized: "Subagent working"))
+        let agent = self.agentID(session) ?? self.app.chatAgentId
+        let name = self.app.chatAgentDisplayName(for: agent)
+        let title = SessionPresentation.title(session)
+        return Button {
+            self.app.openHomeSession(session)
+            self.selectDestination(.chat)
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                self.avatar(agent)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: self.caption(state, agent: agent))
+                            .font(OpenClawType.captionMedium)
+                        Spacer(minLength: 0)
+                        if let activity {
+                            Text(activity.date, style: .time)
+                                .font(OpenClawType.caption)
+                                .fixedSize()
+                        } else {
+                            HStack(spacing: 6) {
+                                SessionRowActivityIndicator(mark: .working)
+                                if let start = HomeActivity.runStart(for: session) {
+                                    Text(start, style: .timer)
+                                        .font(OpenClawType.captionMedium)
+                                        .monospacedDigit()
+                                        .fixedSize()
+                                }
+                            }
+                        }
+                    }
+                    .foregroundStyle(OpenClawBrand.textSecondary)
+                    Text(verbatim: title == name ? String(localized: "Main chat") : title)
+                        .font(OpenClawType.subheadSemiBold)
+                        .lineLimit(2)
+                    if activity == nil, session.hasActiveRun == true {
+                        self.progress(session, title: title)
+                    } else if let recap = activity?.recap, recap != title {
+                        Text(verbatim: recap)
+                            .font(OpenClawType.subhead)
+                            .foregroundStyle(OpenClawBrand.textSecondary)
+                            .lineLimit(3)
+                    }
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .padding(14)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private func progress(_ session: OpenClawChatSessionEntry, title: String) -> some View {
+        let expiry = session.agentStatus.map { Date(timeIntervalSince1970: $0.expiresAt / 1000) }
+        return TimelineView(.explicit([Date.now, expiry].compactMap(\.self).sorted())) { context in
+            if let detail = ChatSessionSidebarModel.subtitle(
+                for: session, workSubtitle: nil, now: context.date.timeIntervalSince1970 * 1000),
+                detail != title
+            {
+                Text(verbatim: detail)
+                    .font(OpenClawType.subhead)
+                    .foregroundStyle(OpenClawBrand.textSecondary)
+                    .lineLimit(2)
+            }
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Text(String(localized: "Home"))
                 .font(OpenClawType.title1)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            Button(action: self.openSearch) {
-                Image(systemName: "magnifyingglass").rootSidebarGlassCircle()
+            HStack(spacing: 0) {
+                Button(action: self.openSearch) {
+                    Image(systemName: "magnifyingglass")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(String(localized: "Search"))
+                .accessibilityIdentifier("Home.Search")
+                self.createMenu
             }
-            .accessibilityLabel(String(localized: "Search"))
-            .accessibilityIdentifier("Home.Search")
-            Button {
-                self.app.requestNewChat()
-                self.selectDestination(.chat)
-            } label: {
-                Image(systemName: "square.and.pencil").rootSidebarGlassCircle()
-            }
-            .disabled(!self.app.isOperatorGatewayConnected)
-            .accessibilityLabel(String(localized: "New Chat"))
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
         .padding(.top, 8)
+    }
+
+    private var createMenu: some View {
+        Menu {
+            Button("New Chat", systemImage: "square.and.pencil") {
+                self.app.requestNewChat()
+                self.selectDestination(.chat)
+            }
+            .disabled(!self.app.isOperatorGatewayConnected)
+            Button("New Automation", systemImage: "clock") {
+                self.showsCreateAutomation = true
+            }
+            .disabled(!self.app.hasOperatorAdminScope && !self.app.isLocalChatFixtureEnabled)
+            Button("New Agent", systemImage: "person.badge.plus") {
+                self.showsCreateAgent = true
+            }
+        } label: {
+            Image(systemName: "plus")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Create")
+        .accessibilityIdentifier("Home.CreateMenu")
     }
 
     private func heading(_ title: String, count: Int? = nil) -> some View {
@@ -229,7 +528,7 @@ struct AgentHomeView: View {
                     if request != requests.last || !failures.isEmpty { Divider().padding(.leading, 62) }
                 }
                 ForEach(failures, id: \.id) { job in
-                    let agentID = job.agentid ?? self.app.gatewayDefaultAgentId
+                    let agentID = self.app.homeAgentID(for: job)
                     Button {
                         self.jobID = job.id
                     } label: {
@@ -260,24 +559,8 @@ struct AgentHomeView: View {
         let busy = self.roster?.workingAgents ?? Set(working.compactMap(self.agentID))
         let waiting = Set(requests.compactMap(\.homeAgentID))
         let unread = Set(recent.filter { $0.unread == true }.compactMap(self.agentID))
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                self.heading(String(localized: "My agents"), count: agents.count)
-                Spacer()
-                Button {
-                    self.showsCreateAgent = true
-                } label: {
-                    Label("Create", systemImage: "plus")
-                        .font(OpenClawType.subheadSemiBold)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 32)
-                        .background(OpenClawBrand.selection, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Create agent")
-                .accessibilityIdentifier("Home.CreateAgent")
-            }
+        return VStack(alignment: .leading, spacing: 10) {
+            self.heading(String(localized: "My agents"), count: agents.count)
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
                     ForEach(agents, id: \.id) { agent in
@@ -342,71 +625,73 @@ struct AgentHomeView: View {
         self.app.homeAgentID(for: session)
     }
 
-    private func sessionRows(_ sessions: [OpenClawChatSessionEntry], identifier: String) -> some View {
-        VStack(spacing: 0) {
-            ForEach(sessions, id: \.key) { session in
-                Button {
-                    self.app.openHomeSession(session)
-                    self.selectDestination(.chat)
-                } label: {
-                    let agent = self.agentID(session) ?? self.app.chatAgentId
-                    let name = self.app.chatAgentDisplayName(for: agent)
-                    let title = SessionPresentation.title(session)
-                    self.row(
-                        agentID: agent,
-                        title: title == name ? String(localized: "Main chat") : title,
-                        subtitle: name,
-                        session: session)
+    @ViewBuilder private var automations: some View {
+        let jobs = self.model.upcomingHomeJobs(appModel: self.app)
+        if !jobs.isEmpty {
+            let visible = jobs.prefix(self.automationLimit)
+            VStack(alignment: .leading, spacing: 10) {
+                self.heading(String(localized: "Upcoming"), count: jobs.count)
+                VStack(spacing: 0) {
+                    ForEach(visible, id: \.job.id) { item in
+                        let job = item.job
+                        let agent = self.app.homeAgentID(for: job)
+                        Button {
+                            self.jobID = job.id
+                        } label: {
+                            self.row(
+                                agentID: agent,
+                                title: job.displayname ?? job.name,
+                                subtitle: self.caption(AutomationRunFormat.nextRun(item.nextRun), agent: agent))
+                        }
+                        .accessibilityIdentifier("Home.Automation.\(job.id)")
+                        if job.id != visible.last?.job.id { Divider().padding(.leading, 62) }
+                    }
                 }
-                .accessibilityIdentifier("\(identifier).\(session.key)")
-                if session.key != sessions.last?.key { Divider().padding(.leading, 62) }
+                .homePanel()
+                if visible.count < jobs.count {
+                    self.showMore { self.automationLimit += 3 }
+                        .accessibilityIdentifier("Home.UpcomingMore")
+                }
             }
         }
-        .homePanel()
+    }
+
+    @ViewBuilder private func avatar(_ agentID: String?) -> some View {
+        if let agentID, let agent = self.app.displayAgents.first(where: { $0.id == agentID }) {
+            AgentAvatarBadge(agent: agent, size: 36, prominent: true)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .frame(width: 36, height: 36)
+                .foregroundStyle(OpenClawBrand.textTertiary)
+                .accessibilityHidden(true)
+        }
     }
 
     private func row(
         agentID: String?,
         title: String,
         subtitle: String,
-        session: OpenClawChatSessionEntry? = nil,
         attention: (icon: String, tint: Color)? = nil) -> some View
     {
         HStack(spacing: 12) {
-            if let agentID, let agent = self.app.displayAgents.first(where: { $0.id == agentID }) {
-                AgentAvatarBadge(agent: agent, size: 36, prominent: true)
-            } else {
-                Image(systemName: "person.crop.circle.fill")
-                    .resizable()
-                    .frame(width: 36, height: 36)
-                    .foregroundStyle(OpenClawBrand.textTertiary)
-                    .accessibilityHidden(true)
-            }
+            self.avatar(agentID)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title).font(OpenClawType.subheadSemiBold).lineLimit(2)
                 Text(verbatim: subtitle).font(OpenClawType.captionMedium)
                     .foregroundStyle(OpenClawBrand.textSecondary)
             }
             Spacer(minLength: 0)
-            if let session {
-                if session.unread == true { Circle().fill(OpenClawBrand.accentFill).frame(width: 7, height: 7) }
-                if let ms = session.lastActivityAt ?? session.updatedAt, ms > 0 {
-                    Text(verbatim: SessionPresentation.relativeTimeText(forMilliseconds: ms))
-                        .font(OpenClawType.caption)
-                        .foregroundStyle(OpenClawBrand.textSecondary)
+            HStack(spacing: 8) {
+                if let attention {
+                    Image(systemName: attention.icon)
+                        .foregroundStyle(attention.tint)
+                        .frame(width: 26, height: 26)
+                        .background(attention.tint.opacity(0.1), in: Circle())
                 }
-            } else {
-                HStack(spacing: 8) {
-                    if let attention {
-                        Image(systemName: attention.icon)
-                            .foregroundStyle(attention.tint)
-                            .frame(width: 26, height: 26)
-                            .background(attention.tint.opacity(0.1), in: Circle())
-                    }
-                    Image(systemName: "chevron.right").foregroundStyle(OpenClawBrand.textTertiary)
-                }
-                .accessibilityHidden(true)
+                Image(systemName: "chevron.right").foregroundStyle(OpenClawBrand.textTertiary)
             }
+            .accessibilityHidden(true)
         }
         .multilineTextAlignment(.leading)
         .padding(.horizontal, 14)

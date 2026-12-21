@@ -20,6 +20,7 @@ extension ScreenshotFixtureMode {
                 "run": ["status": "ok", "summary": "Drafted notes for six merged pull requests."],
             ],
             "brief": [
+                "agentId": "research",
                 "name": "Weekly partner update from meeting notes, closed tasks and open decisions",
                 "enabled": true,
                 "message": """
@@ -51,18 +52,47 @@ extension ScreenshotFixtureMode {
         ]
     }
 
+    static var homeAutomations: [CronJob] {
+        guard ProcessInfo.processInfo.arguments.contains("--openclaw-info-populated") else { return [] }
+        let definitions = self.automationDefinitions
+        let jobs = ["sweep", "release", "brief"].compactMap { id in
+            definitions[id].map { (id, $0) }
+        } + self.longListJobs.compactMap { job in
+            (job["id"] as? String).map { ($0, job) }
+        }
+        return jobs.compactMap { id, job in
+            guard let name = job["name"] as? String else { return nil }
+            let state = self.automationState(job)
+            return CronJob(
+                id: id,
+                agentid: job["agentId"] as? String ?? "main",
+                name: name,
+                enabled: job["enabled"] as? Bool ?? true,
+                createdatms: 1,
+                updatedatms: 1,
+                schedule: AnyCodable(job["schedule"] ?? [:]),
+                sessiontarget: AnyCodable("isolated"),
+                wakemode: AnyCodable("now"),
+                payload: AnyCodable([:]),
+                state: [:],
+                nextrunatms: (state["nextRunAtMs"] as? Int64).map(Int.init),
+                lastrunstatus: state["lastRunStatus"].map(AnyCodable.init))
+        }
+    }
+
     static func automationResponse(_ method: String, _ params: [String: AnyCodable]) throws -> Data {
         let id = params["id"]?.value as? String ?? ""
         let value: [String: Any]
         switch method {
         case "cron.get":
-            guard let job = self.automationDefinitions[id] else { throw CocoaError(.fileNoSuchFile) }
+            let definition = self.automationDefinitions[id] ?? self.longListJobs.first { $0["id"] as? String == id }
+            guard let job = definition else { throw CocoaError(.fileNoSuchFile) }
             value = [
                 "id": id,
                 "name": job["name"] ?? "",
                 "enabled": job["enabled"] ?? true,
                 "sessionTarget": "isolated",
-                "agentId": "main",
+                "agentId": job["agentId"] ?? "main",
                 "payload": ["kind": "agentTurn", "message": job["message"] ?? ""]
                     .merging(job["model"].map { ["model": $0] } ?? [:]) { $1 },
                 "schedule": job["schedule"] ?? [:],
