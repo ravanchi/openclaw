@@ -17,6 +17,8 @@ struct RootSidebarSessionButton: View, Equatable {
     /// Dynamic Type change from the parent. Reading the size here re-runs the row when the text size changes.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let session: OpenClawChatSessionEntry
+    let agentID: String?
+    let showsAgent: Bool
     let isSelected: Bool
     let mainSessionKey: String
     let categories: [String]
@@ -27,13 +29,12 @@ struct RootSidebarSessionButton: View, Equatable {
     let fork: (OpenClawChatSessionEntry) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.session == rhs.session && lhs.isSelected == rhs.isSelected &&
+        lhs.session == rhs.session && lhs.agentID == rhs.agentID && lhs.showsAgent == rhs.showsAgent &&
+            lhs.isSelected == rhs.isSelected &&
             lhs.mainSessionKey == rhs.mainSessionKey && lhs.categories == rhs.categories &&
             lhs.isConnected == rhs.isConnected && lhs.needsApproval == rhs.needsApproval
     }
 
-    /// The phone's second line is what the agent is doing right now, and only while it works: an idle
-    /// row is its title alone, and the repository and branch never show. The Mac keeps the shared rule.
     nonisolated static func activityLine(for session: OpenClawChatSessionEntry, isWorking: Bool) -> String? {
         guard isWorking else { return nil }
         return ChatSessionSidebarModel.subtitle(for: session, workSubtitle: nil)
@@ -42,28 +43,43 @@ struct RootSidebarSessionButton: View, Equatable {
     var body: some View {
         _ = self.dynamicTypeSize
         let session = self.session
+        let title = SessionPresentation.title(session)
         let isSelected = self.isSelected
         let mark = SessionRowActivityMark(session: session)
         return Button {
             self.open(session)
         } label: {
-            HStack(alignment: .sidebarTitleCenter, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: SessionPresentation.title(session))
-                        .font(OpenClawType.subheadMedium)
-                        .foregroundStyle(OpenClawSidebarPalette.textStrong)
-                        .lineLimit(1)
-                        .alignmentGuide(.sidebarTitleCenter) { $0[VerticalAlignment.center] }
-                        .modifier(RootSidebarApprovalLabel(isVisible: self.needsApproval))
-                    if let subtitle = Self.activityLine(for: session, isWorking: mark == .working) {
-                        Text(verbatim: subtitle)
-                            .font(OpenClawType.caption2Medium)
-                            .foregroundStyle(OpenClawSidebarPalette.muted)
-                            .lineLimit(1)
-                    }
+            HStack(spacing: 8) {
+                if self.showsAgent {
+                    AgentRowAvatar(agentID: self.agentID, size: 32)
                 }
+                HStack(alignment: .sidebarTitleCenter, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: title)
+                            .font(OpenClawType.subheadMedium)
+                            .foregroundStyle(OpenClawSidebarPalette.textStrong)
+                            .lineLimit(1)
+                            .alignmentGuide(.sidebarTitleCenter) { $0[VerticalAlignment.center] }
+                            .modifier(RootSidebarApprovalLabel(isVisible: self.needsApproval))
+                        if self.showsAgent, let agentID {
+                            let agentName = self.appModel.chatAgentDisplayName(for: agentID)
+                            if agentName != title {
+                                Text(verbatim: agentName)
+                                    .font(OpenClawType.captionMedium)
+                                    .foregroundStyle(OpenClawSidebarPalette.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        if let subtitle = Self.activityLine(for: session, isWorking: mark == .working) {
+                            Text(verbatim: subtitle)
+                                .font(OpenClawType.caption2Medium)
+                                .foregroundStyle(OpenClawSidebarPalette.muted)
+                                .lineLimit(1)
+                        }
+                    }
 
-                SessionRowActivityIndicator(mark: mark)
+                    SessionRowActivityIndicator(mark: mark)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.horizontal, 10)
@@ -80,6 +96,7 @@ struct RootSidebarSessionButton: View, Equatable {
             session: session,
             mainSessionKey: self.mainSessionKey,
             categories: self.categories,
+            isArchived: session.isArchived,
             isEnabled: self.isConnected,
             canArchive: ChatSessionSidebarModel.canArchiveSession(
                 session,
@@ -87,6 +104,7 @@ struct RootSidebarSessionButton: View, Equatable {
             canDelete: ChatSessionSidebarModel.canDeleteSession(
                 key: session.key,
                 mainSessionKey: self.mainSessionKey),
+            archivesSession: { !session.isArchived },
             refresh: self.refresh,
             fork: { self.fork(session) },
             preview: {

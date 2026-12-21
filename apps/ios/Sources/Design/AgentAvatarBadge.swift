@@ -2,6 +2,24 @@ import OpenClawChatUI
 import OpenClawProtocol
 import SwiftUI
 
+struct AgentRowAvatar: View {
+    @Environment(NodeAppModel.self) private var appModel
+    let agentID: String?
+    let size: CGFloat
+
+    var body: some View {
+        if let agentID, let agent = self.appModel.displayAgents.first(where: { $0.id == agentID }) {
+            AgentAvatarBadge(agent: agent, size: self.size, prominent: true)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .frame(width: self.size, height: self.size)
+                .foregroundStyle(OpenClawBrand.textTertiary)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 /// An agent's portrait, or its emoji or initials once the app knows it has none.
 struct AgentAvatarBadge: View {
     @Environment(NodeAppModel.self) private var appModel

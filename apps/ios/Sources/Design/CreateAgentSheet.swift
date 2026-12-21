@@ -202,7 +202,8 @@ struct CreateAgentSheet: View {
         } catch let error as GatewayResponseError {
             self.failure = error.message
         } catch {
-            self.unavailable = String(localized: "Creation couldn’t be confirmed. Check My agents before trying again.")
+            self.unavailable = String(
+                localized: "Creation couldn’t be confirmed. Check the agent list before trying again.")
         }
     }
 

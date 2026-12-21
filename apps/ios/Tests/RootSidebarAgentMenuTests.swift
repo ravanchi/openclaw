@@ -94,7 +94,8 @@ final class RootSidebarAgentMenuTests: XCTestCase {
         try await waitUntil("Both native menu portraits are visible") {
             row("Main")?.image != nil && row("Research")?.image != nil
         }
-        XCTAssertEqual(row("Main")?.state, .on)
+        XCTAssertEqual(row("All agents")?.state, .on)
+        XCTAssertEqual(row("Main")?.state, .off)
         let initial = try XCTUnwrap(row("Main")?.image?.pngData())
         let blue = try XCTUnwrap(row("Research")?.image?.pngData())
         XCTAssertNotEqual(initial, blue)
@@ -126,6 +127,11 @@ final class RootSidebarAgentMenuTests: XCTestCase {
         app.agentAvatarImages["main"] = replacement
         try await waitUntil("The presented main portrait turned blue") { row("Main")?.image?.pngData() == blue }
         app.setSelectedAgentId("research")
-        try await waitUntil("The selected mark moved") { row("Research")?.state == .on && row("Main")?.state == .off }
+        _ = window.snapshotView(afterScreenUpdates: true)
+        XCTAssertEqual(row("All agents")?.state, .on)
+        roster.sidebarAgentFilter = "research"
+        try await waitUntil("The selected mark moved") {
+            row("Research")?.state == .on && row("All agents")?.state == .off
+        }
     }
 }

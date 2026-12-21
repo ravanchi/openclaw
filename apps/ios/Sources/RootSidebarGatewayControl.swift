@@ -174,7 +174,9 @@ struct SidebarGatewayPicker: View {
         // Each state has its own mark, told apart by shape as well as color: a green dot when online,
         // a spinner while connecting, a slashed antenna when offline, a warning badge on an error.
         let state = self.presentation.entries.isEmpty ? GatewayDisplayState.connected : self.presentation.state
-        return self.connectionMark(state: state).rootSidebarGlassCircle()
+        return self.connectionMark(state: state)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
     }
 
     private func connectionMark(state: GatewayDisplayState) -> some View {

@@ -182,9 +182,10 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(search.frame.width, 44)
         XCTAssertGreaterThanOrEqual(create.frame.width, 44)
         create.tap()
-        XCTAssertTrue(app.buttons["New Chat"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["New Chat"].isEnabled)
-        XCTAssertFalse(app.buttons["New Automation"].isEnabled)
+        let menu = app.collectionViews.buttons
+        XCTAssertTrue(menu["New Chat"].waitForExistence(timeout: 5))
+        XCTAssertFalse(menu["New Chat"].isEnabled)
+        XCTAssertFalse(menu["New Automation"].isEnabled)
         home.tap()
         search.tap()
         XCTAssertTrue(app.textFields["Search.Field"].waitForExistence(timeout: 5))
@@ -207,7 +208,6 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let home = self.phoneTabs(in: app)["Home"]
         XCTAssertTrue(home.waitForExistence(timeout: 30))
         home.tap()
-        XCTAssertTrue(app.buttons["Home.AllSessions"].waitForExistence(timeout: 5))
         let brief = app.buttons["Home.Automation.brief"]
         let sweep = app.buttons["Home.Automation.sweep"]
         XCTAssertTrue(brief.waitForExistence(timeout: 5))
@@ -299,28 +299,19 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(approval.waitForExistence(timeout: 5))
         let working = app.buttons["Home.Working.agent:main:rows-mapping"]
         XCTAssertTrue(working.waitForExistence(timeout: 5))
-        let research = app.buttons["Home.Agent.research"]
         let live = app.buttons["Home.Working.agent:research:main"]
         XCTAssertTrue(live.waitForExistence(timeout: 5))
         XCTAssertTrue(live.label.contains("Checking the release calendar for conflicts."))
         XCTAssertTrue(live.label.contains("Compare launch dates"))
         XCTAssertTrue(live.label.contains("Research"))
-        XCTAssertTrue(research.label.contains("Working"), research.label)
-        XCTAssertFalse(research.isSelected)
-        XCTAssertTrue(app.buttons["Home.Agent.main"].isSelected)
+        XCTAssertFalse(app.staticTexts["My agents"].exists)
+        XCTAssertFalse(app.buttons["Home.Agent.main"].exists)
         XCTAssertTrue(home.isSelected)
         self.capture("home-activity", in: app)
-        research.swipeLeft()
-        let automation = app.buttons["Home.Agent.automation"]
-        XCTAssertTrue(automation.isHittable)
-        XCTAssertTrue(automation.label.contains("Workflow Automation Assistant"))
-        self.capture("home-long-agent", in: app)
-        XCTAssertGreaterThan(automation.frame.width, research.frame.width)
         app.swipeUp()
-        let all = app.buttons["Home.AllSessions"]
-        XCTAssertTrue(all.waitForExistence(timeout: 5))
         let notes = app.buttons["Home.Activity.event-6"]
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Home.AllSessions"].exists)
         XCTAssertTrue(notes.label.contains("Research"))
         XCTAssertTrue(notes.label.contains("Completed"))
         XCTAssertTrue(notes.label.contains("Compared five interviews"))
@@ -343,12 +334,16 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertFalse(older.label.contains("Compared five interviews"))
         XCTAssertFalse(more.exists)
         XCTAssertTrue(notes.exists)
-        all.tap()
-        XCTAssertTrue(app.buttons["Sessions.StatusScope"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["SessionDashboard.Session.agent:research:main"].waitForExistence(timeout: 5))
+        self.phoneTabs(in: app)["More"].tap()
+        app.buttons["RootTabs.Sidebar.Show"].firstMatch.tap()
+        let drawer = app.buttons["RootTabs.Sidebar.StatusScope"]
+        XCTAssertTrue(drawer.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Compare launch dates"))
+            .firstMatch.label.contains("Research"))
         self.capture("home-all-agents", in: app)
-        app.buttons["Home.Back"].tap()
-        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        app.buttons["RootTabs.Sidebar.Hide"].tap()
+        self.phoneTabs(in: app)["Home"].tap()
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
         app.swipeDown()
         approval.tap()
         XCTAssertTrue(self.phoneTabs(in: app).element(boundBy: 1).isSelected)
@@ -491,7 +486,7 @@ final class AdaptiveLayoutUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
-            "--openclaw-screenshot-mode",
+            "--openclaw-screenshot-mode", "--openclaw-session-states-fixture",
             "--openclaw-initial-destination", "chat",
             "--openclaw-appearance", "light",
         ]
@@ -500,9 +495,9 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let tabs = self.phoneTabs(in: app)
         XCTAssertTrue(tabs["Molty"].waitForExistence(timeout: 30))
         tabs["Home"].tap()
-        let selector = app.buttons["Home.Agent.research"]
-        XCTAssertTrue(selector.waitForExistence(timeout: 5))
-        selector.tap()
+        let task = app.buttons["Home.Working.agent:research:main"]
+        XCTAssertTrue(task.waitForExistence(timeout: 5))
+        task.tap()
         XCTAssertTrue(tabs["Research"].waitForExistence(timeout: 5))
         XCTAssertFalse(tabs["Molty"].exists)
         XCTAssertTrue(tabs["Research"].isSelected)
@@ -560,7 +555,7 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let home = tabs["Home"]
         XCTAssertTrue(home.waitForExistence(timeout: 30))
         home.tap()
-        XCTAssertTrue(app.buttons["Home.Agent.main"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Home.Search"].waitForExistence(timeout: 5))
         let center = CGVector(dx: 0.5, dy: 0.5)
         let avatar = tabs["Molty"].coordinate(withNormalizedOffset: center)
         let start = home.coordinate(withNormalizedOffset: center)
@@ -601,9 +596,9 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(agent.waitForExistence(timeout: 30))
         let home = tabs["Home"]
         agent.press(forDuration: 0.3, thenDragTo: home)
-        XCTAssertTrue(app.buttons["Home.Agent.main"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Home.Search"].waitForExistence(timeout: 5))
         XCTAssertTrue(home.isSelected)
-        let list = app.scrollViews.containing(.button, identifier: "Home.AllSessions").firstMatch
+        let list = app.scrollViews.containing(.button, identifier: "Home.Search").firstMatch
         XCTAssertGreaterThan(list.frame.maxY, home.frame.midY)
         self.capture("glass-home-dark", in: app)
         home.press(forDuration: 0.3, thenDragTo: tabs["More"])
@@ -614,6 +609,81 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let terminal = app.buttons["Terminal"].firstMatch
         XCTAssertTrue(terminal.isHittable)
         XCTAssertLessThanOrEqual(terminal.frame.maxY, home.frame.minY)
+    }
+
+    private func swipeOpenSessionDrawer(in app: XCUIApplication) {
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.55))
+        let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
+        edge.press(forDuration: 0.05, thenDragTo: inside)
+    }
+
+    func testSidebarAgentFilterIsIndependentOfChat() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-session-states-fixture", "--openclaw-ui-test-readiness",
+            "--openclaw-initial-destination", "chat", "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let tabs = self.phoneTabs(in: app)
+        let sidebar = app.buttons["RootTabs.Sidebar.Show"].firstMatch
+        let selector = app.buttons["RootTabs.Sidebar.AgentSelector"].firstMatch
+        let notes = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Interview notes")).firstMatch
+        let mapping = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "iOS mapping")).firstMatch
+        let readiness = app.descendants(matching: .any)["RootTabs.Ready"].firstMatch
+        self.expectation(for: NSPredicate(format: "value == %@", "ready:chat"), evaluatedWith: readiness)
+        self.waitForExpectations(timeout: 30)
+        func openSidebar(filteredBy name: String) {
+            self.swipeOpenSessionDrawer(in: app)
+            XCTAssertTrue(selector.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(selector.value as? String, name)
+        }
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 30))
+        openSidebar(filteredBy: "All agents")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        XCTAssertTrue(mapping.exists)
+        self.capture("drawer-default", in: app)
+        XCTAssertTrue(notes.label.contains("Research"), notes.label)
+        XCTAssertTrue(mapping.label.contains("Molty"), mapping.label)
+        selector.tap()
+        let research = app.buttons["Research"].firstMatch
+        XCTAssertTrue(research.waitForExistence(timeout: 5))
+        self.capture("drawer-agents", in: app)
+        research.tap()
+        XCTAssertTrue(mapping.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(notes.isHittable)
+        XCTAssertFalse(notes.label.contains("Research"), notes.label)
+        self.capture("drawer-filtered", in: app)
+        app.buttons["RootTabs.Sidebar.Hide"].tap()
+        XCTAssertTrue(tabs["Molty"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs["Molty"].isSelected)
+        openSidebar(filteredBy: "Research")
+        XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        notes.tap()
+        XCTAssertTrue(tabs["Research"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs["Research"].isSelected)
+        tabs["Research"].press(forDuration: 0.8)
+        let molty = app.buttons["PhoneBar.Agent.main"]
+        XCTAssertTrue(molty.waitForExistence(timeout: 5))
+        molty.tap()
+        XCTAssertTrue(tabs["Molty"].waitForExistence(timeout: 5))
+        openSidebar(filteredBy: "Research")
+        XCTAssertFalse(mapping.exists)
+        self.capture("drawer-after-switch", in: app)
+        selector.tap()
+        let allAgents = app.buttons["All agents"].firstMatch
+        self.capture("drawer-reset-menu", in: app)
+        XCTAssertTrue(allAgents.waitForExistence(timeout: 5))
+        allAgents.tap()
+        XCTAssertTrue(mapping.waitForExistence(timeout: 5))
+        XCTAssertTrue(notes.label.contains("Research"), notes.label)
+        if !mapping.isHittable { notes.swipeUp() }
+        mapping.tap()
+        XCTAssertTrue(tabs["Molty"].waitForExistence(timeout: 5))
+        openSidebar(filteredBy: "All agents")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
     }
 
     func testPhoneSessionDrawerOpensFromHomeAndChat() throws {
@@ -629,15 +699,42 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let tabs = self.phoneTabs(in: app)
         XCTAssertTrue(tabs["Home"].waitForExistence(timeout: 30))
         tabs["Home"].tap()
-        XCTAssertTrue(app.buttons["Home.Agent.main"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Home.Search"].waitForExistence(timeout: 5))
+        self.capture("home-sidebar-button", in: app)
+        let sidebar = app.buttons["RootTabs.Sidebar.Show"].firstMatch
+        XCTAssertTrue(sidebar.isHittable)
+        XCTAssertFalse(app.staticTexts["Home"].exists)
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.55))
         let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
-        edge.press(forDuration: 0.05, thenDragTo: inside)
+        sidebar.tap()
         let search = app.buttons["RootTabs.Sidebar.Search"]
         let pinned = app.buttons["RootTabs.Sidebar.PinnedSection"]
-        self.capture("session-drawer", in: app)
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
         XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let filter = app.buttons["RootTabs.Sidebar.StatusScope"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertEqual(filter.value as? String, "Active")
+        self.capture("session-drawer", in: app)
+        filter.tap()
+        let snoozed = app.buttons["Snoozed"]
+        XCTAssertTrue(snoozed.waitForExistence(timeout: 5))
+        self.capture("drawer-status-menu", in: app)
+        snoozed.tap()
+        XCTAssertTrue(pinned.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(filter.value as? String, "Snoozed")
+        XCTAssertTrue(app.staticTexts["No snoozed sessions"].waitForExistence(timeout: 5))
+        self.capture("drawer-snoozed", in: app)
+        filter.tap()
+        let automations = app.buttons["Automations"].firstMatch
+        XCTAssertTrue(automations.waitForExistence(timeout: 5))
+        automations.tap()
+        XCTAssertEqual(filter.value as? String, "Automations")
+        XCTAssertTrue(app.staticTexts["No automation sessions"].waitForExistence(timeout: 5))
+        filter.tap()
+        let active = app.buttons["Active"]
+        XCTAssertTrue(active.waitForExistence(timeout: 5))
+        active.tap()
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["RootTabs.Sidebar.MorePages"].exists)
         XCTAssertFalse(app.buttons["RootTabs.Sidebar.GatewaySettings"].exists)
         inside.press(forDuration: 0.05, thenDragTo: edge)
@@ -646,7 +743,9 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(tabs["Home"].isSelected)
         edge.press(forDuration: 0.05, thenDragTo: inside)
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
-        app.buttons["🎨 OpenClaw avatar"].firstMatch.tap()
+        let pinnedChat = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "🎨 OpenClaw avatar")).firstMatch
+        XCTAssertTrue(pinnedChat.label.contains("Molty"), pinnedChat.label)
+        pinnedChat.tap()
         XCTAssertTrue(pinned.waitForNonExistence(timeout: 5))
         XCTAssertTrue(tabs["Molty"].isSelected)
         XCTAssertTrue(app.staticTexts["chat-header-title"].waitForExistence(timeout: 5))
@@ -657,9 +756,54 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Search.Field"].waitForExistence(timeout: 5))
         app.buttons["Search.Close"].tap()
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        app.buttons["RootTabs.Sidebar.ViewAllSessions"].tap()
-        XCTAssertTrue(app.buttons["Sessions.StatusScope"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["SessionDashboard.Session.agent:research:main"].waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.isHittable)
+        XCTAssertFalse(app.buttons["RootTabs.Sidebar.ViewAllSessions"].exists)
+    }
+
+    func testPhoneSidebarScrollsToOlderSessions() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-session-states-fixture", "--openclaw-long-session-history",
+            "--openclaw-initial-destination", "chat", "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let show = app.buttons["RootTabs.Sidebar.Show"].firstMatch
+        let selector = app.buttons["RootTabs.Sidebar.AgentSelector"].firstMatch
+        let pinned = app.buttons["RootTabs.Sidebar.PinnedSection"]
+        XCTAssertTrue(show.waitForExistence(timeout: 30))
+        show.tap()
+        XCTAssertTrue(selector.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(pinned.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        self.capture("history-start", in: app)
+        XCTAssertFalse(app.buttons["RootTabs.Sidebar.ViewAllSessions"].exists)
+        let older = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project review 28")).firstMatch
+        XCTAssertFalse(older.exists)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.76))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.25))
+        for _ in 0..<9 {
+            if older.exists, older.isHittable { break }
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(older.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        self.capture("history-end", in: app)
+        older.tap()
+        XCTAssertTrue(app.staticTexts["chat-header-title"].wait(for: \.label, toEqual: "Project review 28", timeout: 5))
+        XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        self.swipeOpenSessionDrawer(in: app)
+        XCTAssertTrue(older.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        self.capture("history-return", in: app)
+        selector.tap()
+        XCTAssertTrue(app.buttons["Research"].firstMatch.waitForExistence(timeout: 5))
+        let molty = try XCTUnwrap(app.buttons.matching(identifier: "Molty").allElementsBoundByIndex
+            .first(where: \.isHittable))
+        molty.tap()
+        XCTAssertTrue(pinned.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(selector.value as? String, "Molty")
+        XCTAssertTrue(older.waitForNonExistence(timeout: 5))
+        self.capture("history-reset", in: app)
     }
 
     func testDragMorePagesIntoPhoneBar() throws {
@@ -684,18 +828,23 @@ final class AdaptiveLayoutUITests: XCTestCase {
                 forDuration: 0.6, thenDragTo: tabs[tab].coordinate(withNormalizedOffset: center),
                 withVelocity: .slow, thenHoldForDuration: 0.3)
             XCTAssertTrue(tabs[page].waitForExistence(timeout: 5))
+            XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
         }
         XCTAssertTrue(app.scrollViews.buttons["Usage"].firstMatch.waitForExistence(timeout: 5))
         self.capture("tabs-before-drag", in: app)
         drag("Usage", onto: "More")
         XCTAssertEqual(tabs.count, 4)
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
         drag("Automations", onto: "More")
         XCTAssertEqual(tabs.count, 5)
         XCTAssertTrue(more.isSelected)
         self.capture("tabs-customized", in: app)
         drag("Files", onto: "Automations")
         XCTAssertFalse(tabs["Automations"].exists)
+        XCTAssertTrue(app.scrollViews.buttons["Automations"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(tabs.count, 5)
+        done.tap()
         tabs["Usage"].tap()
         XCTAssertTrue(app.navigationBars["Usage"].waitForExistence(timeout: 5))
         XCTAssertTrue(tabs["Usage"].isSelected)
@@ -704,22 +853,236 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(tabs["Usage"].waitForExistence(timeout: 30))
         XCTAssertTrue(tabs["Files"].exists)
         more.tap()
-        for page in ["Usage", "Files", "All Sessions"] {
-            if page == "All Sessions" {
-                app.scrollViews.buttons[page].firstMatch.press(forDuration: 0.8)
-                let add = app.buttons["Add to Tab Bar"]
-                XCTAssertTrue(add.waitForExistence(timeout: 5))
-                self.capture("tabs-add-menu", in: app)
-                add.tap()
-                XCTAssertTrue(tabs[page].waitForExistence(timeout: 5))
-            }
-            app.scrollViews.buttons[page].firstMatch.press(forDuration: 0.8)
-            let remove = app.buttons["Remove from Tab Bar"]
-            XCTAssertTrue(remove.waitForExistence(timeout: 5))
-            remove.tap()
+        XCTAssertTrue(app.scrollViews.buttons["Automations"].firstMatch.waitForExistence(timeout: 5))
+        for page in ["Usage", "Files"] {
+            let tile = app.scrollViews.buttons[page].firstMatch
+            XCTAssertFalse(tile.exists)
+            self.pullTab(tabs[page])
             XCTAssertTrue(tabs[page].waitForNonExistence(timeout: 5))
+            XCTAssertTrue(tile.waitForExistence(timeout: 5))
         }
         XCTAssertEqual(tabs.count, 3)
+    }
+
+    func testReorderCustomTabsInPhoneBar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-initial-destination", "chat",
+            "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let tabs = self.phoneTabs(in: app)
+        let more = tabs["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        for page in ["Usage", "Files"] {
+            let tile = app.scrollViews.buttons[page].firstMatch
+            XCTAssertTrue(tile.waitForExistence(timeout: 5))
+            tile.press(forDuration: 0.8)
+            app.buttons["Add to Tab Bar"].tap()
+            XCTAssertTrue(tabs[page].waitForExistence(timeout: 5))
+        }
+        let usage = tabs["Usage"]
+        let files = tabs["Files"]
+        func slide(_ source: XCUIElement, to target: XCUIElement, hold: TimeInterval) {
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            source.coordinate(withNormalizedOffset: center).press(
+                forDuration: hold, thenDragTo: target.coordinate(withNormalizedOffset: center),
+                withVelocity: .slow, thenHoldForDuration: 0.4)
+        }
+        XCTAssertLessThan(usage.frame.midX, files.frame.midX)
+        self.capture("order-before", in: app)
+        slide(usage, to: files, hold: 0.5)
+        self.capture("order-after", in: app)
+        XCTAssertLessThan(files.frame.midX, usage.frame.midX)
+        XCTAssertTrue(more.isSelected)
+        slide(usage, to: more, hold: 0.5)
+        XCTAssertLessThan(files.frame.midX, usage.frame.midX)
+        XCTAssertLessThan(usage.frame.midX, more.frame.midX)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(usage.waitForExistence(timeout: 30))
+        XCTAssertLessThan(files.frame.midX, usage.frame.midX)
+        slide(files, to: usage, hold: 0.05)
+        XCTAssertTrue(usage.isSelected)
+        XCTAssertLessThan(files.frame.midX, usage.frame.midX)
+        slide(usage, to: files, hold: 0.5)
+        XCTAssertTrue(usage.isSelected)
+        XCTAssertLessThan(usage.frame.midX, files.frame.midX)
+        more.tap()
+        app.scrollViews.buttons["Workboard"].firstMatch.press(forDuration: 0.8)
+        app.buttons["Reorder"].tap()
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        slide(files, to: usage, hold: 0.05)
+        XCTAssertLessThan(files.frame.midX, usage.frame.midX)
+        done.tap()
+        self.pullTab(usage)
+        self.pullTab(files)
+        XCTAssertEqual(tabs.count, 3)
+    }
+
+    func testReorderMoreAndDockPage() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-initial-destination", "chat",
+            "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let tabs = self.phoneTabs(in: app)
+        let more = tabs["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        let tiles = app.scrollViews.buttons
+        let usage = tiles["Usage"].firstMatch
+        let workboard = tiles["Workboard"].firstMatch
+        let files = tiles["Files"].firstMatch
+        XCTAssertTrue(usage.waitForExistence(timeout: 5))
+        func openUsageAndReturn() {
+            usage.tap()
+            let opened = app.navigationBars["Usage"].waitForExistence(timeout: 5)
+            self.capture("more-tile-tapped", in: app)
+            XCTAssertTrue(opened)
+            app.navigationBars["Usage"].buttons.firstMatch.tap()
+            XCTAssertTrue(usage.waitForExistence(timeout: 5))
+        }
+        openUsageAndReturn()
+        let done = app.buttons["Done"].firstMatch
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        func move(_ page: XCUIElement, to target: XCUIElement, hold: TimeInterval = 0.25) {
+            page.coordinate(withNormalizedOffset: center).press(
+                forDuration: hold, thenDragTo: target.coordinate(withNormalizedOffset: center),
+                withVelocity: .slow, thenHoldForDuration: 0.65)
+        }
+        move(usage, to: workboard, hold: 0.6)
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertLessThan(usage.frame.midX, workboard.frame.midX)
+        let originalFrame = files.frame
+        move(files, to: more)
+        XCTAssertTrue(tabs["Files"].waitForExistence(timeout: 5))
+        XCTAssertTrue(files.waitForNonExistence(timeout: 5))
+        self.capture("reorder-docked", in: app)
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        self.capture("more-with-files-tab", in: app)
+        XCTAssertFalse(files.exists)
+        self.pullTab(tabs["Files"])
+        XCTAssertTrue(tabs["Files"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        XCTAssertEqual(files.frame.midX, originalFrame.midX, accuracy: 1)
+        XCTAssertEqual(files.frame.midY, originalFrame.midY, accuracy: 1)
+        self.capture("more-files-returned", in: app)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        XCTAssertTrue(usage.waitForExistence(timeout: 5))
+        XCTAssertLessThan(usage.frame.midX, workboard.frame.midX)
+        workboard.press(forDuration: 0.8)
+        self.capture("reorder-menu", in: app)
+        app.buttons["Reorder"].tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        move(workboard, to: usage)
+        done.tap()
+        XCTAssertLessThan(workboard.frame.midX, usage.frame.midX)
+        openUsageAndReturn()
+    }
+
+    private func pullTab(_ tab: XCUIElement, distance: CGFloat = 150, hold: TimeInterval = 0.4) {
+        let start = tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(
+            forDuration: hold, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+            withVelocity: .slow, thenHoldForDuration: 0.15)
+    }
+
+    func testPullCustomTabsOutOfPhoneBar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-initial-destination", "chat",
+            "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let tabs = self.phoneTabs(in: app)
+        let more = tabs["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        for page in ["Usage", "Files"] {
+            let tile = app.scrollViews.buttons[page].firstMatch
+            XCTAssertTrue(tile.waitForExistence(timeout: 5))
+            tile.press(forDuration: 0.8)
+            let add = app.buttons["Add to Tab Bar"]
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            add.tap()
+            XCTAssertTrue(tabs[page].waitForExistence(timeout: 5))
+            XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
+        }
+        self.capture("tabs-before-pull", in: app)
+        self.pullTab(tabs["Files"], distance: 42)
+        XCTAssertTrue(more.isSelected)
+        XCTAssertEqual(tabs.count, 5)
+        XCTAssertFalse(app.scrollViews.buttons["Files"].firstMatch.exists)
+        self.pullTab(tabs["Files"])
+        XCTAssertTrue(tabs["Files"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
+        XCTAssertTrue(app.scrollViews.buttons["Files"].firstMatch.exists)
+        self.capture("tabs-after-pull", in: app)
+        tabs["Usage"].tap()
+        XCTAssertTrue(app.navigationBars["Usage"].waitForExistence(timeout: 5))
+        self.pullTab(tabs["Usage"], hold: 0.05)
+        XCTAssertTrue(tabs["Usage"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
+        XCTAssertTrue(app.scrollViews.buttons["Usage"].firstMatch.waitForExistence(timeout: 5))
+        self.pullTab(more)
+        XCTAssertEqual(tabs.count, 3)
+        XCTAssertTrue(more.isSelected)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        XCTAssertEqual(tabs.count, 3)
+    }
+
+    func testMoreGridStaysStillWhileDragging() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-initial-destination", "chat",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let more = self.phoneTabs(in: app)["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        let tiles = app.scrollViews.buttons
+        let first = tiles["Workboard"].firstMatch
+        let usage = tiles["Usage"].firstMatch
+        let activity = tiles["Activity"].firstMatch
+        XCTAssertTrue(activity.waitForExistence(timeout: 5))
+        let top = first.frame.minY
+        let start = activity.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let target = usage.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        self.capture("grid-before-lift", in: app)
+        start.press(forDuration: 0.4, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.3)
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        self.capture("grid-after-drop", in: app)
+        XCTAssertEqual(first.frame.minY, top, accuracy: 1)
+        XCTAssertLessThan(activity.frame.minY, usage.frame.minY)
+        activity.press(forDuration: 0.25, thenDragTo: tiles["Automations"].firstMatch)
+        done.tap()
+        let initialY = activity.frame.midY
+        app.swipeUp()
+        XCTAssertLessThan(activity.frame.midY, initialY)
     }
 
     func testMoreGridPinsAndUnpinsPagesOnHome() throws {
@@ -741,8 +1104,12 @@ final class AdaptiveLayoutUITests: XCTestCase {
         self.capture("more-grid", in: app)
         XCTAssertEqual(workboard.frame.minY, usage.frame.minY, accuracy: 1)
         XCTAssertLessThan(workboard.frame.midX, usage.frame.midX)
-        XCTAssertGreaterThan(app.buttons["All Sessions"].firstMatch.frame.minY, workboard.frame.maxY)
-        workboard.press(forDuration: 0.8)
+        XCTAssertFalse(app.scrollViews.buttons["All Sessions"].exists)
+        XCTAssertGreaterThan(app.buttons["Activity"].firstMatch.frame.minY, workboard.frame.maxY)
+        let hold = workboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        hold.press(
+            forDuration: 0.38, thenDragTo: hold.withOffset(CGVector(dx: 6, dy: 3)),
+            withVelocity: .slow, thenHoldForDuration: 0.55)
         XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 5))
         self.capture("more-grid-menu", in: app)
         app.buttons["Pin"].tap()
@@ -755,6 +1122,43 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertEqual(workboard.value as? String, "Not pinned")
         tabs["Home"].tap()
         XCTAssertTrue(app.buttons["Workboard"].waitForNonExistence(timeout: 5))
+    }
+
+    func testMoreSwipeOpensSessionDrawer() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-session-states-fixture",
+            "--openclaw-initial-destination", "chat", "--openclaw-appearance", "light",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let more = self.phoneTabs(in: app)["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        XCTAssertTrue(app.buttons["RootTabs.Sidebar.GatewaySettings"].waitForExistence(timeout: 5))
+        let drawer = app.buttons["RootTabs.Sidebar.Hide"]
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.52))
+        let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.52))
+        self.capture("more-start", in: app)
+        edge.press(forDuration: 0.05, thenDragTo: inside)
+        let opened = drawer.waitForExistence(timeout: 5)
+        self.capture("more-edge-swipe", in: app)
+        XCTAssertTrue(opened)
+        inside.press(forDuration: 0.05, thenDragTo: edge)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
+        let rowY = app.scrollViews.buttons["Workboard"].firstMatch.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: 32, dy: rowY))
+        let end = origin.withOffset(CGVector(dx: app.frame.width * 0.78, dy: rowY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        self.capture("more-grid-swipe", in: app)
+        drawer.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
     }
 
     func testMoreHeaderOpensSettingsAndGateway() throws {
@@ -770,22 +1174,48 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let more = self.phoneTabs(in: app)["More"]
         XCTAssertTrue(more.waitForExistence(timeout: 30))
         more.tap()
-        let bar = app.navigationBars["More"]
+        let bar = app.navigationBars.containing(.button, identifier: "RootTabs.Sidebar.GatewaySettings").firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertFalse(bar.staticTexts["More"].exists)
         self.capture("more-header", in: app)
+        let sidebar = bar.buttons["RootTabs.Sidebar.Show"]
+        XCTAssertTrue(sidebar.isHittable)
+        XCTAssertLessThan(sidebar.frame.maxX, bar.frame.midX)
+        sidebar.tap()
+        let dismiss = app.buttons["RootTabs.Sidebar.Hide"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["RootTabs.Sidebar.Search"].waitForExistence(timeout: 5))
+        self.capture("more-drawer", in: app)
+        dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
         let gateway = bar.buttons["RootTabs.Sidebar.GatewaySettings"]
         let settings = bar.buttons["RootTabs.Sidebar.Destination.settings"]
         XCTAssertTrue(gateway.isHittable)
         XCTAssertTrue(settings.isHittable)
-        XCTAssertLessThan(gateway.frame.maxX, bar.frame.midX)
-        XCTAssertGreaterThan(settings.frame.minX, bar.frame.midX)
+        XCTAssertGreaterThan(gateway.frame.minX, bar.frame.midX)
+        XCTAssertLessThanOrEqual(gateway.frame.maxX, settings.frame.minX)
         settings.tap()
         let close = app.buttons["SettingsHub.Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let connection = app.navigationBars.containing(.staticText, identifier: "Settings.Title.gateway").firstMatch
+        let hub = app.descendants(matching: .any)["SettingsHub.Native"]
+        let gatewayRow = hub.buttons["SettingsHub.Gateway"]
+        for _ in 0..<4 where !gatewayRow.isHittable { hub.swipeUp() }
+        gatewayRow.tap()
+        XCTAssertTrue(connection.waitForExistence(timeout: 5))
+        connection.buttons["BackButton"].tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
         XCTAssertTrue(gateway.waitForExistence(timeout: 5))
         gateway.tap()
-        XCTAssertTrue(app.staticTexts["Settings.Title.gateway"].waitForExistence(timeout: 5))
+        XCTAssertTrue(connection.waitForExistence(timeout: 5))
+        XCTAssertFalse(connection.buttons["BackButton"].exists)
+        XCTAssertTrue(close.isHittable)
+        self.capture("more-gateway", in: app)
+        close.tap()
+        XCTAssertTrue(gateway.waitForExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
     }
 
     func testPhoneTabsPreserveDraftAndNavigateMore() throws {

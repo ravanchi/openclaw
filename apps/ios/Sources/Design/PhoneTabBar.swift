@@ -1,14 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
-
-struct PhoneTabDrag: Codable, Transferable {
-    let page: String
-
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "ai.openclaw.phone-tab"))
-            .visibility(.ownProcess)
-    }
-}
 
 extension RootTabs.SidebarDestination {
     var phoneTabIcon: String {
@@ -88,16 +78,108 @@ struct PhoneTabLayout {
     }
 }
 
+@MainActor
+@Observable
+final class PhoneTabEditor {
+    typealias Page = RootTabs.SidebarDestination
+
+    var editing = false
+    private(set) var page: Page?
+    private(set) var location = CGPoint.zero
+    private(set) var order: [Page]?
+    private(set) var settling = false
+    private var proposal: PhoneTabLayout?
+    var proposedTabs: [PhoneTab]? {
+        self.proposal?.tabs
+    }
+
+    @ObservationIgnored var barFrame = CGRect.zero
+    @ObservationIgnored var frames: [Page: CGRect] = [:]
+    @ObservationIgnored private var slots: [CGRect] = []
+    @ObservationIgnored private var original: [Page] = []
+
+    func move(_ drag: DragGesture.Value, pages: [Page], layout: PhoneTabLayout, rtl: Bool) {
+        if self.settling { self.cancel() }
+        if self.page == nil {
+            guard let source = pages.first(where: { self.frames[$0]?.contains(drag.startLocation) == true }) else {
+                return
+            }
+            self.editing = true
+            self.page = source
+            self.original = pages
+            self.slots = pages.map { self.frames[$0] ?? .zero }
+        }
+        guard let page = self.page else { return }
+        self.location = drag.location
+        let target = self.dropTarget(at: drag.location, layout: layout, rtl: rtl)
+        var candidate = layout
+        if let target, candidate.place(page, on: target) {
+            if self.proposal?.pages != candidate.pages { self.proposal = candidate }
+            self.order = nil
+            return
+        }
+        if self.proposal != nil { self.proposal = nil }
+        if let index = self.slots.firstIndex(where: { $0.insetBy(dx: -5, dy: -10).contains(drag.location) }) {
+            var order = self.original.filter { $0 != page }
+            order.insert(page, at: index)
+            if self.order != order { self.order = order }
+        }
+    }
+
+    private func dropTarget(at point: CGPoint, layout: PhoneTabLayout, rtl: Bool) -> PhoneTab? {
+        guard self.barFrame.width > 0, self.barFrame.insetBy(dx: -24, dy: -24).contains(point) else { return nil }
+        let x = (rtl ? self.barFrame.maxX - point.x : point.x - self.barFrame.minX) / self.barFrame.width
+        if layout.hasSpace { return x < 0.5 ? .chat : .more }
+        let tabs = layout.tabs
+        let index = Int(x * CGFloat(tabs.count))
+        guard tabs.indices.contains(index), tabs[index].isCustom else { return nil }
+        return tabs[index]
+    }
+
+    func finish(layout: Binding<PhoneTabLayout>, savedOrder: Binding<String>, allPages: [Page], reduceMotion: Bool) {
+        guard let page else { return }
+        if let proposal {
+            layout.wrappedValue = proposal
+        } else if let order, order != self.original {
+            var reordered = order.makeIterator()
+            let updated = allPages.map { order.contains($0) ? (reordered.next() ?? $0) : $0 }
+            savedOrder.wrappedValue = updated.map(\.rawValue).joined(separator: ",")
+        }
+        guard !reduceMotion else {
+            self.cancel()
+            return
+        }
+        withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
+            self.settling = true
+            if self.proposal == nil, let index = (self.order ?? self.original).firstIndex(of: page) {
+                let slot = self.slots[index]
+                self.location = CGPoint(x: slot.midX, y: slot.minY + 34)
+            }
+        } completion: {
+            guard self.settling, self.page == page else { return }
+            withAnimation(.easeOut(duration: 0.12)) { self.cancel() }
+        }
+    }
+
+    func cancel() {
+        self.settling = false
+        self.page = nil
+        self.order = nil
+        self.proposal = nil
+    }
+}
+
 struct PhoneTabBar: View {
     static let height: CGFloat = 50
     static let contentInset = Self.height + 8
+    private static let removalDistance: CGFloat = 68
 
     @Binding var layout: PhoneTabLayout
+    let editor: PhoneTabEditor
     private var tabs: [PhoneTab] {
         self.layout.tabs
     }
 
-    @State private var dropTarget: PhoneTab?
     @Binding var selection: PhoneTab
     let homeNeedsAttention: Bool
     let onChatRetap: () -> Void
@@ -110,6 +192,7 @@ struct PhoneTabBar: View {
     @ScaledMetric(relativeTo: .footnote) private var titleHeight: CGFloat = 30
     @GestureState private var touch: DragGesture.Value?
     @State private var preview: PhoneTab?
+    @State private var pulledTab: PhoneTab?
     @State private var listFrame = CGRect.zero
 
     private var canSwitch: Bool {
@@ -124,32 +207,43 @@ struct PhoneTabBar: View {
         self.preview ?? self.selection
     }
 
+    private var reordering: Bool {
+        self.editor.editing || self.pulledTab != nil
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let tabs = self.tabs
-            let hasSpace = self.layout.hasSpace
-            let width = min(78, max(0, proxy.size.width - 32) / CGFloat(max(1, tabs.count)))
-            let size = width * CGFloat(tabs.count)
+            let baseTabs = self.editor.proposedTabs ?? self.tabs
+            let count = CGFloat(baseTabs.count)
+            let width = min(78, max(0, proxy.size.width - 32) / count)
+            let size = width * count
             let frame = proxy.frame(in: .global)
+            let swap = self.reorderedLayout(at: self.touch?.location, width: width, frame: frame, size: size)
+            let tabs = swap?.tabs ?? baseTabs
             let index = tabs.firstIndex(of: self.highlightedTab) ?? 0
             let center = (CGFloat(index) + 0.5) * width
-            let touchX = self.touch.map { self.tabX($0.location, midX: frame.midX, size: size) }
+            let touchX = self.pulledTab == nil ? self.touch.map {
+                self.tabX($0.location, midX: frame.midX, size: size)
+            } : nil
             let position = self.preview != nil ? center : min(max(touchX ?? center, width / 2), size - width / 2)
-            let lifted = self.touch != nil && !self.reduceMotion && !self.reduceTransparency
+            let lifted = self.touch != nil && !self.reordering && !self.reduceMotion && !self.reduceTransparency
             let animation: Animation? = self.reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.16)
             ZStack(alignment: .bottom) {
                 HStack(spacing: 0) {
                     ForEach(tabs, id: \.self) { tab in
-                        self.tabButton(tab, hasSpace: hasSpace)
+                        self.button(tab)
+                            .frame(width: width)
+                            .transition(.scale(scale: 0.68).combined(with: .opacity))
                     }
                 }
                 .frame(width: size, height: Self.height)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { self.editor.barFrame = $0 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isTabBar)
                 .accessibilityIdentifier("RootTabs.PhoneBar")
                 .background {
                     Capsule()
-                        .fill(lifted ? Color.clear : Color.primary.opacity(0.10))
+                        .fill(lifted || self.reordering ? Color.clear : Color.primary.opacity(0.10))
                         .frame(width: width * (lifted ? 0.96 : 0.86), height: lifted ? 48 : 40)
                         .glassEffect(lifted ? .clear.interactive() : .identity, in: .capsule)
                         .position(x: position, y: Self.height / 2)
@@ -160,23 +254,29 @@ struct PhoneTabBar: View {
                 .contentShape(Rectangle())
                 .highPriorityGesture(self.slide(width: width, frame: frame, size: size))
                 .glassEffect(.regular, in: .capsule)
-                .overlay {
-                    if self.dropTarget != nil, hasSpace {
-                        Capsule().strokeBorder(OpenClawBrand.accent, lineWidth: 2)
-                            .allowsHitTesting(false)
-                    }
-                }
                 .animation(animation, value: tabs)
-                .sensoryFeedback(.selection, trigger: tabs)
+                .sensoryFeedback(.selection, trigger: self.tabs)
+                .sensoryFeedback(.selection, trigger: swap != nil) { _, swapping in swapping }
                 .task(id: self.touch != nil) {
                     guard self.touch != nil else {
+                        self.pulledTab = nil
                         if !self.showsAgents { self.preview = nil }
                         return
                     }
+                    guard !self.editor.editing else { return }
                     try? await Task.sleep(for: .milliseconds(280))
-                    guard !Task.isCancelled, let touch = self.touch else { return }
-                    self.preview = self.tab(at: touch.location, width: width, frame: frame, size: size)
+                    guard !Task.isCancelled, self.pulledTab == nil, let touch = self.touch else { return }
+                    let tab = self.tab(at: touch.location, width: width, frame: frame, size: size)
+                    if let tab, tab.isCustom, self.layout.pages.count > 1,
+                       hypot(touch.translation.width, touch.translation.height) < 12,
+                       tab == self.tab(at: touch.startLocation, width: width, frame: frame, size: size)
+                    {
+                        self.pulledTab = tab
+                    } else {
+                        self.preview = tab
+                    }
                 }
+                self.floatingIcon(frame: frame, tabs: tabs, width: width)
                 if self.showsAgents {
                     Color.clear
                         .contentShape(Rectangle())
@@ -205,6 +305,7 @@ struct PhoneTabBar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(animation, value: self.pulledTab)
             .animation(self.reduceMotion ? nil : .snappy(duration: 0.2), value: self.preview)
             .sensoryFeedback(.selection, trigger: self.preview) { _, tab in tab != nil }
             .onChange(of: self.canSwitch) { _, enabled in
@@ -226,15 +327,48 @@ struct PhoneTabBar: View {
         return tabs[min(max(Int(x / width), 0), tabs.count - 1)]
     }
 
+    private func reorderedLayout(at point: CGPoint?, width: CGFloat, frame: CGRect, size: CGFloat) -> PhoneTabLayout? {
+        guard let point, case let .page(page) = self.pulledTab,
+              let target = self.tab(at: point, width: width, frame: frame, size: size),
+              target.isCustom, target != self.pulledTab else { return nil }
+        var layout = self.layout
+        return layout.place(page, on: target) ? layout : nil
+    }
+
     private func slide(width: CGFloat, frame: CGRect, size: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating(self.$touch) { value, touch, _ in touch = value }
             .onChanged { value in
+                guard self.pulledTab == nil else { return }
+                let pullingUp = -value.translation.height > max(14, abs(value.translation.width))
+                let movingInEditor = self.editor.editing && abs(value.translation.width) > 5
+                if pullingUp || movingInEditor,
+                   let start = self.tab(at: value.startLocation, width: width, frame: frame, size: size),
+                   start.isCustom, self.preview == nil || self.preview == start
+                {
+                    self.preview = nil
+                    self.pulledTab = start
+                    return
+                }
                 if self.preview != nil, let tab = self.tab(at: value.location, width: width, frame: frame, size: size) {
                     self.preview = tab
                 }
             }
             .onEnded { value in
+                if let pulledTab {
+                    if value.translation.height <= -Self.removalDistance {
+                        self.remove(pulledTab)
+                    } else if let swap = self.reorderedLayout(
+                        at: value.location,
+                        width: width,
+                        frame: frame,
+                        size: size)
+                    {
+                        self.layout = swap
+                    }
+                    self.pulledTab = nil
+                    return
+                }
                 if self.showsAgents, let id = self.agentID(at: value.location) {
                     self.selectAgent(id)
                     return
@@ -247,7 +381,66 @@ struct PhoneTabBar: View {
             }
     }
 
+    private func remove(_ tab: PhoneTab) {
+        guard tab.isCustom, case let .page(page) = tab else { return }
+        if self.selection == tab { self.selection = .more }
+        self.layout.remove(page)
+    }
+
+    @ViewBuilder
+    private func floatingIcon(frame: CGRect, tabs: [PhoneTab], width: CGFloat) -> some View {
+        let spring: Animation? = self.reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.14)
+        if let page = self.editor.page {
+            let slot = self.editor.proposedTabs?.firstIndex(of: .page(page))
+            let point = self.editor.location
+            let offset = (CGFloat(slot ?? 0) + 0.5 - CGFloat(tabs.count) / 2) * width
+            let x = frame.width / 2 + offset * (self.direction == .rightToLeft ? -1 : 1)
+            let lift: CGFloat = self.editor.settling ? 0 : (slot == nil ? 20 : 32)
+            self.liftedPage(page, compact: slot != nil, ready: false)
+                .position(
+                    x: slot != nil ? x : point.x - frame.minX,
+                    y: (slot != nil ? frame.height - Self.height / 2 : point.y - frame.minY) - lift)
+                .animation(spring, value: slot)
+                .transition(.opacity)
+        } else if let pulledTab, case let .page(page) = pulledTab, let touch {
+            let distance = max(0, -touch.translation.height)
+            let ready = distance >= Self.removalDistance
+            let lift = min(24, 12 + distance / 3)
+            self.liftedPage(page, compact: !ready, ready: ready)
+                .position(
+                    x: touch.location.x - frame.minX,
+                    y: touch.location.y - frame.minY - lift)
+                .animation(spring, value: ready)
+                .transition(self.reduceMotion ? .opacity : .asymmetric(
+                    insertion: .offset(y: lift).combined(with: .opacity),
+                    removal: ready ? .scale(scale: 0.55).combined(with: .opacity) :
+                        .offset(y: distance + lift).combined(with: .opacity)))
+        }
+    }
+
+    private func liftedPage(_ page: PhoneTabLayout.Page, compact: Bool, ready: Bool) -> some View {
+        Image(systemName: page.phoneTabIcon)
+            .font(.system(size: compact ? 21 : 28, weight: .medium))
+            .foregroundStyle(OpenClawBrand.textStrong)
+            .frame(width: 68, height: compact ? 44 : 68)
+            .background(OpenClawBrand.canvas.opacity(0.82), in: .rect(cornerRadius: compact ? 22 : 19))
+            .glassEffect(.regular, in: .rect(cornerRadius: compact ? 22 : 19))
+            .shadow(color: .black.opacity(self.editor.settling ? 0.03 : 0.16), radius: compact ? 9 : 14, y: 4)
+            .overlay(alignment: .topTrailing) {
+                if ready {
+                    Image(systemName: "minus.circle.fill")
+                        .font(OpenClawType.title3)
+                        .foregroundStyle(.white, OpenClawBrand.danger)
+                        .offset(x: 4, y: -4)
+                }
+            }
+            .sensoryFeedback(.selection, trigger: ready) { _, armed in armed }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private func activate(_ tab: PhoneTab, isTap: Bool) {
+        guard !self.editor.editing else { return }
         if isTap, tab == .chat, self.selection == .chat {
             self.onChatRetap()
         } else {
@@ -343,35 +536,9 @@ struct PhoneTabBar: View {
         }
     }
 
-    @ViewBuilder
-    private func tabButton(_ tab: PhoneTab, hasSpace: Bool) -> some View {
-        if hasSpace || tab.isCustom {
-            self.button(tab)
-                .overlay {
-                    if !hasSpace, self.dropTarget == tab {
-                        Capsule().strokeBorder(OpenClawBrand.accent, lineWidth: 2)
-                            .padding(4)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .dropDestination(for: PhoneTabDrag.self) { items, _ in
-                    guard items.count == 1, let item = items.first,
-                          let page = RootTabs.SidebarDestination(rawValue: item.page) else { return false }
-                    return self.layout.place(page, on: tab)
-                } isTargeted: { targeted in
-                    if targeted {
-                        self.dropTarget = tab
-                    } else if self.dropTarget == tab {
-                        self.dropTarget = nil
-                    }
-                }
-        } else {
-            self.button(tab)
-        }
-    }
-
     private func button(_ tab: PhoneTab) -> some View {
-        let selected = tab == self.highlightedTab
+        let selected = !self.reordering && tab == self.highlightedTab
+        let receiving = self.editor.proposedTabs != nil && self.editor.page.map(PhoneTab.page) == tab
         let attention = tab == .home && self.homeNeedsAttention
         return Button {
             self.activate(tab, isTap: true)
@@ -380,6 +547,8 @@ struct PhoneTabBar: View {
                 .labelStyle(.iconOnly)
                 .font(OpenClawType.title3)
                 .symbolVariant(selected ? .fill : .none)
+                .opacity(self.pulledTab == tab || receiving ? 0.14 : (self.reordering && !tab.isCustom ? 0.52 : 1))
+                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.1), value: self.pulledTab == tab)
                 .foregroundStyle(selected ? OpenClawBrand.accent : OpenClawBrand.textStrong.opacity(0.8))
                 .overlay(alignment: .topTrailing) {
                     if attention {
@@ -396,10 +565,15 @@ struct PhoneTabBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(tab == self.selection ? .isSelected : [])
         .accessibilityActions {
             if tab == .chat, self.canSwitch {
                 Button("Switch agent") { self.preview = .chat }
+            } else if tab.isCustom {
+                if case let .page(page) = tab, let other = self.layout.pages.first(where: { $0 != page }) {
+                    Button("Swap Tabs") { _ = self.layout.place(page, on: .page(other)) }
+                }
+                Button("Remove from Tab Bar") { self.remove(tab) }
             }
         }
         .accessibilityValue(attention ? Text("Needs attention") : Text(verbatim: ""))

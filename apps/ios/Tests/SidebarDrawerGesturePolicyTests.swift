@@ -36,7 +36,7 @@ struct SidebarDrawerGesturePolicyTests {
         }
     }
 
-    @Test(arguments: [Policy.OpeningRegion.edge, .content])
+    @Test(arguments: [Policy.OpeningRegion.edge, .moreEdge, .content])
     func `root chat also opens from the conversation below the header`(region: Policy.OpeningRegion) {
         let policy = Self.policy(openingRegion: region)
         let rightward = CGSize(width: 12, height: 3)
