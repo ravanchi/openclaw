@@ -132,7 +132,7 @@ struct AgentHomeView: View {
     @State private var showsCreateAutomation = false
     @Binding var showsAllSessions: Bool
     @State private var jobID: String?
-    @State private var showsAllAutomations = false
+    @State private var automationLimit = 3
 
     let model: RootSidebarModel
     let bottomInset: CGFloat
@@ -214,8 +214,8 @@ struct AgentHomeView: View {
                         .homePanel()
                     }
                 }
-                self.automations
                 self.activity(recent, waiting: Set(requests.compactMap(\.sessionKey)))
+                self.automations
                 self.shortcuts
             }
             .padding(.horizontal, 18)
@@ -316,7 +316,7 @@ struct AgentHomeView: View {
                 .homePanel()
             }
             if entries.count > self.activityLimit || self.history.nextCursor != nil {
-                Button {
+                self.showMore {
                     if entries.count > self.activityLimit {
                         self.activityLimit += 6
                     } else {
@@ -325,14 +325,18 @@ struct AgentHomeView: View {
                             if !self.history.failed { self.activityLimit += 6 }
                         }
                     }
-                } label: {
-                    Text(String(localized: "Show more"))
-                        .font(OpenClawType.subheadSemiBold)
-                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(self.history.loading)
                 .accessibilityIdentifier("Home.ActivityMore")
             }
+        }
+    }
+
+    private func showMore(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(String(localized: "Show more"))
+                .font(OpenClawType.subheadSemiBold)
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 
@@ -624,7 +628,7 @@ struct AgentHomeView: View {
     @ViewBuilder private var automations: some View {
         let jobs = self.model.upcomingHomeJobs(appModel: self.app)
         if !jobs.isEmpty {
-            let visible = jobs.prefix(self.showsAllAutomations ? jobs.count : 3)
+            let visible = jobs.prefix(self.automationLimit)
             VStack(alignment: .leading, spacing: 10) {
                 self.heading(String(localized: "Upcoming"), count: jobs.count)
                 VStack(spacing: 0) {
@@ -642,12 +646,12 @@ struct AgentHomeView: View {
                         .accessibilityIdentifier("Home.Automation.\(job.id)")
                         if job.id != visible.last?.job.id { Divider().padding(.leading, 62) }
                     }
-                    if visible.count < jobs.count {
-                        SessionFamilyShowMoreButton(leading: 62) { self.showsAllAutomations = true }
-                            .font(OpenClawType.subheadSemiBold)
-                    }
                 }
                 .homePanel()
+                if visible.count < jobs.count {
+                    self.showMore { self.automationLimit += 3 }
+                        .accessibilityIdentifier("Home.UpcomingMore")
+                }
             }
         }
     }

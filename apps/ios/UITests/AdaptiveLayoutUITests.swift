@@ -208,11 +208,14 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 30))
         home.tap()
         XCTAssertTrue(app.buttons["Home.AllSessions"].waitForExistence(timeout: 5))
-        app.swipeUp()
-        self.capture("home-schedules", in: app)
         let brief = app.buttons["Home.Automation.brief"]
         let sweep = app.buttons["Home.Automation.sweep"]
         XCTAssertTrue(brief.waitForExistence(timeout: 5))
+        let run = app.buttons["Home.Activity.event-7"]
+        XCTAssertTrue(run.waitForExistence(timeout: 5))
+        app.swipeUp()
+        self.capture("home-schedules", in: app)
+        XCTAssertLessThan(run.frame.minY, brief.frame.minY)
         XCTAssertTrue(brief.label.contains("Research"))
         XCTAssertTrue(brief.label.contains("8:30"))
         XCTAssertTrue(sweep.label.contains("Molty"))
@@ -221,8 +224,14 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Home.Automation.release"].exists)
         let fourth = app.buttons["Home.Automation.long-1"]
         XCTAssertFalse(fourth.exists)
-        app.buttons["Show more"].tap()
+        let more = app.buttons["Home.UpcomingMore"]
+        XCTAssertTrue(more.isHittable)
+        more.tap()
         XCTAssertTrue(fourth.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Home.Automation.long-3"].exists)
+        XCTAssertFalse(app.buttons["Home.Automation.long-4"].exists)
+        XCTAssertTrue(more.exists)
+        app.swipeUp()
         self.capture("home-expanded", in: app)
         brief.tap()
         XCTAssertTrue(app.buttons["Run now"].waitForExistence(timeout: 5))
@@ -244,7 +253,7 @@ final class AdaptiveLayoutUITests: XCTestCase {
         home.tap()
         let run = app.buttons["Home.Activity.event-7"]
         XCTAssertTrue(run.waitForExistence(timeout: 5))
-        app.swipeUp()
+        if !run.isHittable { app.swipeUp() }
         XCTAssertTrue(run.label.contains("Research"))
         XCTAssertTrue(run.label.contains("Completed"))
         self.capture("home-automation-run", in: app)
