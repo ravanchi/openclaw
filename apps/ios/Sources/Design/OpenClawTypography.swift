@@ -51,6 +51,11 @@ enum OpenClawType {
         scaledVariable(.display, weight: Display.opticalSemiBold, size: subheadSize, relativeTo: .subheadline)
     }
 
+    static var sidebarAgentTitle: Font {
+        let font = self.subheadSemiBoldUIFont(growingBelowDefaultBy: 2)
+        return Font(font.withSize(font.pointSize + 3))
+    }
+
     /// `subheadSemiBold` for names that get hard to read at the smallest text sizes. Below the default
     /// text size the name grows by `points`, but never past its size at the default; from the default
     /// up, including the accessibility sizes, it matches `subheadSemiBold`.

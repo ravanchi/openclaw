@@ -504,6 +504,62 @@ final class AdaptiveLayoutUITests: XCTestCase {
         self.capture("tabs-research", in: app)
     }
 
+    func testFreshChatAgentCarousel() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--openclaw-screenshot-mode", "--openclaw-initial-destination", "chat",
+            "--openclaw-appearance", "light", "--openclaw-empty-chat-fixture",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let tabs = self.phoneTabs(in: app)
+        XCTAssertTrue(tabs["Molty"].waitForExistence(timeout: 30))
+        self.swipeOpenSessionDrawer(in: app)
+        let newChat = app.buttons["New Chat"].firstMatch
+        XCTAssertTrue(newChat.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        newChat.tap()
+        let picker = app.buttons["chat-draft-agent-picker"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8))
+        let input = app.textViews["chat-message-input"].firstMatch
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        self.capture("fresh-initial", in: app)
+        app.typeText("Review the launch")
+        let center = picker.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -80))
+        let left = center.withOffset(CGVector(dx: -100, dy: 0))
+        let right = center.withOffset(CGVector(dx: 100, dy: 0))
+        right.press(forDuration: 0.05, thenDragTo: left)
+        XCTAssertTrue(picker.wait(for: \.label, toEqual: "Research", timeout: 5))
+        XCTAssertEqual(input.value as? String, "Review the launch")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        self.capture("fresh-research", in: app)
+        left.press(forDuration: 0.05, thenDragTo: right)
+        XCTAssertTrue(picker.wait(for: \.label, toEqual: "Molty", timeout: 5))
+        picker.tap()
+        let automation = app.buttons["Automation"].firstMatch
+        XCTAssertTrue(automation.waitForExistence(timeout: 5))
+        automation.tap()
+        XCTAssertTrue(picker.wait(for: \.label, toEqual: "Automation", timeout: 5))
+        XCTAssertEqual(input.value as? String, "Review the launch")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)).tap()
+        XCTAssertTrue(tabs["Automation"].waitForExistence(timeout: 5))
+        self.capture("fresh-dropdown", in: app)
+        tabs["Automation"].press(forDuration: 0.8)
+        let research = app.buttons["PhoneBar.Agent.research"]
+        XCTAssertTrue(research.waitForExistence(timeout: 5))
+        research.tap()
+        XCTAssertTrue(picker.wait(for: \.label, toEqual: "Research", timeout: 5))
+        XCTAssertTrue(tabs["Research"].isSelected)
+        self.capture("fresh-switched", in: app)
+        XCTAssertEqual(input.value as? String, "Review the launch")
+        input.tap()
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Review the launch"].waitForExistence(timeout: 5))
+    }
+
     func testPhoneAgentTabLongPressSwitchesChat() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tabs")
         continueAfterFailure = false
@@ -989,9 +1045,15 @@ final class AdaptiveLayoutUITests: XCTestCase {
         app.buttons["Reorder"].tap()
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         move(workboard, to: usage)
-        done.tap()
         XCTAssertLessThan(workboard.frame.midX, usage.frame.midX)
         openUsageAndReturn()
+        XCTAssertFalse(done.exists)
+        workboard.press(forDuration: 0.8)
+        app.buttons["Reorder"].tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78)).tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(workboard.isHittable)
     }
 
     private func pullTab(_ tab: XCUIElement, distance: CGFloat = 150, hold: TimeInterval = 0.4) {
@@ -1030,11 +1092,19 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(more.isSelected)
         XCTAssertEqual(tabs.count, 5)
         XCTAssertFalse(app.scrollViews.buttons["Files"].firstMatch.exists)
-        self.pullTab(tabs["Files"])
+        let first = app.scrollViews.buttons["Workboard"].firstMatch
+        let target = first.frame
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        tabs["Files"].coordinate(withNormalizedOffset: center).press(
+            forDuration: 0.4, thenDragTo: first.coordinate(withNormalizedOffset: center),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertTrue(tabs["Files"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(more.isSelected)
-        XCTAssertTrue(app.scrollViews.buttons["Files"].firstMatch.exists)
+        let files = app.scrollViews.buttons["Files"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
         self.capture("tabs-after-pull", in: app)
+        XCTAssertEqual(files.frame.midX, target.midX, accuracy: 1)
+        XCTAssertEqual(files.frame.midY, target.midY, accuracy: 1)
         tabs["Usage"].tap()
         XCTAssertTrue(app.navigationBars["Usage"].waitForExistence(timeout: 5))
         self.pullTab(tabs["Usage"], hold: 0.05)
@@ -1048,6 +1118,24 @@ final class AdaptiveLayoutUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(more.waitForExistence(timeout: 30))
         XCTAssertEqual(tabs.count, 3)
+        more.tap()
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        XCTAssertEqual(files.frame.midX, target.midX, accuracy: 1)
+        XCTAssertEqual(files.frame.midY, target.midY, accuracy: 1)
+        let last = app.scrollViews.buttons["Terminal"].firstMatch
+        let lastSlot = last.frame
+        files.press(forDuration: 0.8)
+        app.buttons["Add to Tab Bar"].tap()
+        XCTAssertTrue(tabs["Files"].waitForExistence(timeout: 5))
+        let end = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: lastSlot.midX, dy: lastSlot.midY))
+        tabs["Files"].coordinate(withNormalizedOffset: center).press(
+            forDuration: 0.4, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(tabs["Files"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        XCTAssertEqual(files.frame.midX, lastSlot.midX, accuracy: 1)
+        XCTAssertEqual(files.frame.midY, lastSlot.midY, accuracy: 1)
+        self.capture("tabs-last-slot", in: app)
     }
 
     func testMoreGridStaysStillWhileDragging() throws {

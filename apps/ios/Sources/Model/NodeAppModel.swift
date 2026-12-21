@@ -3713,6 +3713,14 @@ extension NodeAppModel {
         return SessionKey.makeAgentSessionKey(agentId: id, baseKey: self.mainSessionBaseKey)
     }
 
+    @discardableResult
+    func switchDraftAgent(to id: String) -> Bool {
+        guard let draft = self.chatPresentation.viewModel, draft.sessionKey == self.chatSessionKey,
+              draft.canCarryNewChatDraft, !draft.isSubmittingDraft,
+              self.displayAgents.contains(where: { $0.id == id }) else { return false }
+        return id == self.chatAgentId || draft.startNewChatDraft(agentID: id)
+    }
+
     func openAgentChat(_ id: String) {
         guard id != self.chatAgentId else { return }
         self.setSelectedAgentId(id)

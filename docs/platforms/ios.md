@@ -169,21 +169,19 @@ On iPhone Home, **Upcoming** lists the next three scheduled tasks across agents.
 
 **Happening now** shows live tasks across agents, with progress and elapsed time when available. Tap a task to open its chat.
 
-Tap **Home → +** for **New Chat**, **New Automation**, or **New Agent**. Chats and automations use the active agent. Creating automations and agents requires Gateway administrator access.
+**Home → +** starts chats and automations with the active agent. **New Automation** and **New Agent** require Gateway administrator access.
 
-For **New Agent**, enter a name, optionally choose an emoji and model, then tap **Create agent**.
+Name your agent, optionally select an emoji and model, then tap **Create agent**.
 
-Tap or slide between tabs. Retap the avatar to type.
+In **New Chat** on iPhone, swipe between agents or tap the greeting. Switching keeps your draft.
 
-In **More**, hold for pins. Hold and drag to reorder or add tabs. Tap **Done**.
+Tap or slide between tabs. Retap the avatar to type. Hold or slide onto it to switch agents. Tap or release on an agent. Tap outside to cancel.
 
-Add up to two tabs. Drop another to replace one. Hold and drag sideways to swap. Pull up to remove.
-
-Hold or slide onto the avatar. Tap or release on an agent. Tap outside to cancel.
+In **More**, hold for pins. Drag tiles onto the bar to add or replace up to two tabs. Drag tabs sideways to reorder or onto a grid slot to return. Tap elsewhere or **Done** to finish.
 
 **Activity** groups finished runs by day. Tap a run to open its chat or automation. **Show more** loads older runs. If run history is unavailable, Home shows recent chats.
 
-On iPhone, swipe from the left edge or tap the sidebar button for pins and recent chats. Scroll down for older chats. **All agents** shows each chat’s agent. Filter by agent (top left) or status (top right) to start at the top again. Agent filters persist across chats. **New Chat** and **Search** sit below. Swipe left to close. Recent transcripts stay readable offline.
+Swipe from the left edge or tap the iPhone sidebar button for pins and recent chats. Scroll for older chats. **All agents** shows each chat’s agent. Filtering by agent (top left) or status (top right) resets scrolling. Agent filters persist across chats. **New Chat** and **Search** sit below. Swipe left to close. Recent transcripts stay readable offline.
 
 On iPad, **Sessions** lists the selected agent’s chats. Filters include **Active**, **Snoozed**, **Automations**, and **Archived**. Find automation chats under **Automations** or in search. To archive a chat, choose **Chat actions** (•••) → **Archive**.
 

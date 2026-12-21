@@ -67,6 +67,7 @@ struct RootTabs: View {
     @AppStorage("gateway.manual.host") private var manualGatewayHost: String = ""
     @AppStorage("onboarding.quickSetupDismissed") private var quickSetupDismissed: Bool = false
     @AppStorage("phone.tabPages") private var phoneTabPages = ""
+    @AppStorage("phone.moreOrder") private var moreOrder = ""
     @State private var tabEditor = PhoneTabEditor()
     private let usesPhoneTabs = UIDevice.current.userInterfaceIdiom == .phone
     @State private var phoneTab: PhoneTab = .chat
@@ -261,9 +262,15 @@ struct RootTabs: View {
     private var phoneLayout: Binding<PhoneTabLayout> {
         Binding(
             get: {
-                PhoneTabLayout(storage: self.phoneTabPages, desktopAvailable: self.appModel.isDesktopObserveAvailable)
+                PhoneTabLayout(
+                    storage: self.phoneTabPages,
+                    desktopAvailable: self.appModel.isDesktopObserveAvailable,
+                    moreOrder: self.moreOrder)
             },
-            set: { self.phoneTabPages = $0.storage })
+            set: {
+                self.phoneTabPages = $0.storage
+                self.moreOrder = $0.moreOrder
+            })
     }
 
     private var activeDestination: SidebarDestination? {

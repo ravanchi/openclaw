@@ -126,7 +126,8 @@ final class IOSChatViewModelOwner {
             return
         }
         let verifiedOffline = self.hasVerifiedOfflineRoutingIdentity && appModel.hasVerifiedChatOfflineRoutingIdentity
-        let previousPresentation = self.isCurrent(appModel: appModel) && (controlUIInputs != nil || verifiedOffline)
+        let previousPresentation = self.isCurrent(appModel: appModel) &&
+            (controlUIInputs != nil || verifiedOffline || appModel.isLocalGatewayFixtureEnabled)
             ? self.viewModel : nil
         let carriesDraft = previousPresentation?.sessionKey == appModel.chatSessionKey &&
             previousPresentation?.canCarryNewChatDraft == true
@@ -143,9 +144,7 @@ final class IOSChatViewModelOwner {
             self.observePendingSend(appModel: appModel)
             return
         }
-        // Resolving the default agent replaces its transport without changing the draft's owner.
-        let previousComposer = isDefaultAgentHydration ? self.viewModel : nil
-        // Initial route hydration changes transport, but the same draft keeps its native editor.
+        let previousComposer = isDefaultAgentHydration || carriesDraft ? self.viewModel : nil
         if previousComposer == nil { self.presentationID = UUID() }
         self.infoCatalogs.removeAll()
         self.viewModel?.detachTransport()

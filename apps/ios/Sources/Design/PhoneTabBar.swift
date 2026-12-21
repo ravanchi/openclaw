@@ -29,10 +29,12 @@ struct PhoneTabLayout {
     private static let capacity = 2
     private let desktopAvailable: Bool
     private var saved: [Page]
+    private(set) var moreOrder: String
 
-    init(storage: String, desktopAvailable: Bool) {
+    init(storage: String, desktopAvailable: Bool, moreOrder: String = "") {
         self.desktopAvailable = desktopAvailable
         self.saved = Array(RootTabs.sidebarPages(from: storage).prefix(Self.capacity))
+        self.moreOrder = moreOrder
     }
 
     var storage: String {
@@ -41,6 +43,26 @@ struct PhoneTabLayout {
 
     var pages: [Page] {
         self.saved.filter { $0 != .desktop || self.desktopAvailable }
+    }
+
+    private var orderedPages: [Page] {
+        let order = RootTabs.sidebarPages(from: self.moreOrder)
+        return order + RootTabs.pinnableSidebarPages.filter { !order.contains($0) }
+    }
+
+    var gridPages: [Page] {
+        self.orderedPages.filter {
+            $0 != .sessions && ($0 != .desktop || self.desktopAvailable) && !self.saved.contains($0)
+        }
+    }
+
+    mutating func reorderGrid(_ page: Page, in order: [Page]) {
+        guard let index = order.firstIndex(of: page) else { return }
+        var updated = self.orderedPages.filter { $0 != page }
+        let next = order.dropFirst(index + 1).first
+        let destination = next.flatMap { updated.firstIndex(of: $0) } ?? updated.endIndex
+        updated.insert(page, at: destination)
+        self.moreOrder = updated.map(\.rawValue).joined(separator: ",")
     }
 
     var tabs: [PhoneTab] {
@@ -94,6 +116,7 @@ final class PhoneTabEditor {
     }
 
     @ObservationIgnored var barFrame = CGRect.zero
+    @ObservationIgnored var gridVisible = false
     @ObservationIgnored var frames: [Page: CGRect] = [:]
     @ObservationIgnored private var slots: [CGRect] = []
     @ObservationIgnored private var original: [Page] = []
@@ -104,10 +127,7 @@ final class PhoneTabEditor {
             guard let source = pages.first(where: { self.frames[$0]?.contains(drag.startLocation) == true }) else {
                 return
             }
-            self.editing = true
-            self.page = source
-            self.original = pages
-            self.slots = pages.map { self.frames[$0] ?? .zero }
+            self.begin(source, pages: pages)
         }
         guard let page = self.page else { return }
         self.location = drag.location
@@ -119,11 +139,44 @@ final class PhoneTabEditor {
             return
         }
         if self.proposal != nil { self.proposal = nil }
-        if let index = self.slots.firstIndex(where: { $0.insetBy(dx: -5, dy: -10).contains(drag.location) }) {
-            var order = self.original.filter { $0 != page }
-            order.insert(page, at: index)
-            if self.order != order { self.order = order }
+        if let order = self.gridOrder(page, at: drag.location), self.order != order {
+            self.order = order
         }
+    }
+
+    private func begin(_ page: Page, pages: [Page]) {
+        self.page = page
+        self.original = pages
+        self.slots = pages.map { self.frames[$0] ?? .zero }
+    }
+
+    func displayedPages(_ pages: [Page]) -> [Page] {
+        guard let page else { return pages }
+        if self.proposal != nil { return pages.filter { $0 != page } }
+        return self.order ?? self.original
+    }
+
+    private func gridOrder(_ page: Page, at point: CGPoint) -> [Page]? {
+        guard let index = self.slots.firstIndex(where: { !$0.isEmpty && $0.insetBy(dx: -6, dy: -14).contains(point) })
+        else { return nil }
+        var order = self.original.filter { $0 != page }
+        order.insert(page, at: index)
+        return order
+    }
+
+    func previewReturn(_ page: Page, at point: CGPoint, layout: PhoneTabLayout) {
+        guard self.gridVisible else { return }
+        if self.settling { self.cancel() }
+        if self.page == nil {
+            self.frames[page] = nil
+            self.begin(page, pages: layout.gridPages + [page])
+        }
+        guard self.page == page else { return }
+        if let trailing = self.frames[self.order?.last ?? page] {
+            self.slots[self.slots.count - 1] = trailing
+        }
+        let order = self.gridOrder(page, at: point)
+        if self.order != order { self.order = order }
     }
 
     private func dropTarget(at point: CGPoint, layout: PhoneTabLayout, rtl: Bool) -> PhoneTab? {
@@ -136,14 +189,13 @@ final class PhoneTabEditor {
         return tabs[index]
     }
 
-    func finish(layout: Binding<PhoneTabLayout>, savedOrder: Binding<String>, allPages: [Page], reduceMotion: Bool) {
+    func finish(layout: Binding<PhoneTabLayout>, reduceMotion: Bool) {
         guard let page else { return }
+        self.editing = true
         if let proposal {
             layout.wrappedValue = proposal
         } else if let order, order != self.original {
-            var reordered = order.makeIterator()
-            let updated = allPages.map { order.contains($0) ? (reordered.next() ?? $0) : $0 }
-            savedOrder.wrappedValue = updated.map(\.rawValue).joined(separator: ",")
+            layout.wrappedValue.reorderGrid(page, in: order)
         }
         guard !reduceMotion else {
             self.cancel()
@@ -159,6 +211,11 @@ final class PhoneTabEditor {
             guard self.settling, self.page == page else { return }
             withAnimation(.easeOut(duration: 0.12)) { self.cancel() }
         }
+    }
+
+    func endEditing() {
+        self.cancel()
+        self.editing = false
     }
 
     func cancel() {
@@ -208,7 +265,7 @@ struct PhoneTabBar: View {
     }
 
     private var reordering: Bool {
-        self.editor.editing || self.pulledTab != nil
+        self.editor.editing || self.editor.page != nil || self.pulledTab != nil
     }
 
     var body: some View {
@@ -259,6 +316,7 @@ struct PhoneTabBar: View {
                 .sensoryFeedback(.selection, trigger: swap != nil) { _, swapping in swapping }
                 .task(id: self.touch != nil) {
                     guard self.touch != nil else {
+                        if self.pulledTab != nil { self.editor.cancel() }
                         self.pulledTab = nil
                         if !self.showsAgents { self.preview = nil }
                         return
@@ -339,7 +397,16 @@ struct PhoneTabBar: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating(self.$touch) { value, touch, _ in touch = value }
             .onChanged { value in
-                guard self.pulledTab == nil else { return }
+                if let pulledTab {
+                    if self.selection == .more, case let .page(page) = pulledTab {
+                        if value.translation.height <= -Self.removalDistance {
+                            self.editor.previewReturn(page, at: value.location, layout: self.layout)
+                        } else if self.editor.page == page {
+                            self.editor.cancel()
+                        }
+                    }
+                    return
+                }
                 let pullingUp = -value.translation.height > max(14, abs(value.translation.width))
                 let movingInEditor = self.editor.editing && abs(value.translation.width) > 5
                 if pullingUp || movingInEditor,
@@ -357,7 +424,7 @@ struct PhoneTabBar: View {
             .onEnded { value in
                 if let pulledTab {
                     if value.translation.height <= -Self.removalDistance {
-                        self.remove(pulledTab)
+                        self.remove(pulledTab, at: value.location)
                     } else if let swap = self.reorderedLayout(
                         at: value.location,
                         width: width,
@@ -366,6 +433,7 @@ struct PhoneTabBar: View {
                     {
                         self.layout = swap
                     }
+                    self.editor.cancel()
                     self.pulledTab = nil
                     return
                 }
@@ -381,16 +449,22 @@ struct PhoneTabBar: View {
             }
     }
 
-    private func remove(_ tab: PhoneTab) {
+    private func remove(_ tab: PhoneTab, at point: CGPoint? = nil) {
         guard tab.isCustom, case let .page(page) = tab else { return }
+        var layout = self.layout
+        if self.selection == .more, let point {
+            self.editor.previewReturn(page, at: point, layout: layout)
+            if let order = self.editor.order { layout.reorderGrid(page, in: order) }
+        }
         if self.selection == tab { self.selection = .more }
-        self.layout.remove(page)
+        layout.remove(page)
+        self.layout = layout
     }
 
     @ViewBuilder
     private func floatingIcon(frame: CGRect, tabs: [PhoneTab], width: CGFloat) -> some View {
         let spring: Animation? = self.reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.14)
-        if let page = self.editor.page {
+        if let page = self.editor.page, self.pulledTab == nil {
             let slot = self.editor.proposedTabs?.firstIndex(of: .page(page))
             let point = self.editor.location
             let offset = (CGFloat(slot ?? 0) + 0.5 - CGFloat(tabs.count) / 2) * width
@@ -406,7 +480,7 @@ struct PhoneTabBar: View {
             let distance = max(0, -touch.translation.height)
             let ready = distance >= Self.removalDistance
             let lift = min(24, 12 + distance / 3)
-            self.liftedPage(page, compact: !ready, ready: ready)
+            self.liftedPage(page, compact: !ready, ready: ready && self.editor.order == nil)
                 .position(
                     x: touch.location.x - frame.minX,
                     y: touch.location.y - frame.minY - lift)
@@ -440,7 +514,10 @@ struct PhoneTabBar: View {
     }
 
     private func activate(_ tab: PhoneTab, isTap: Bool) {
-        guard !self.editor.editing else { return }
+        if self.editor.editing {
+            guard isTap else { return }
+            self.editor.endEditing()
+        }
         if isTap, tab == .chat, self.selection == .chat {
             self.onChatRetap()
         } else {
@@ -457,7 +534,11 @@ struct PhoneTabBar: View {
 
     private func selectAgent(_ id: String) {
         self.preview = nil
-        self.app.openAgentChat(id)
+        if self.app.chatPresentation.viewModel?.isNewChatDraft == true {
+            guard self.app.switchDraftAgent(to: id) else { return }
+        } else {
+            self.app.openAgentChat(id)
+        }
         self.selection = .chat
     }
 

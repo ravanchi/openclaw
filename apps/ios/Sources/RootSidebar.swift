@@ -892,7 +892,7 @@ private struct RootSidebarAgentIdentity: View {
                         .background(OpenClawSidebarPalette.selection, in: Circle())
                 }
                 Text(verbatim: title)
-                    .font(OpenClawType.subheadSemiBold(growingBelowDefaultBy: 2))
+                    .font(OpenClawType.sidebarAgentTitle)
                     .foregroundStyle(OpenClawSidebarPalette.textStrong)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -921,7 +921,6 @@ struct RootSidebarPagesEditor: View {
     @ScaledMetric(relativeTo: .footnote) private var tileWidth: CGFloat = 98
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("phone.moreOrder") private var moreOrder = ""
     @GestureState private var holdingTile = false
     @AppStorage(RootTabs.pinnedSidebarPagesStorageKey) private var pinnedPagesStorage: String = ""
 
@@ -977,24 +976,17 @@ struct RootSidebarPagesEditor: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var orderedPages: [RootTabs.SidebarDestination] {
-        let saved = RootTabs.sidebarPages(from: self.moreOrder)
-        return saved + RootTabs.pinnableSidebarPages.filter { !saved.contains($0) }
-    }
-
     private func pageGrid(layout: Binding<PhoneTabLayout>, editor: PhoneTabEditor) -> some View {
         let editing = editor.editing
-        let order = self.orderedPages
-        let available = self.pages
-        let tabs = layout.wrappedValue.pages
-        let pages = order.filter { $0 != .sessions && available.contains($0) && !tabs.contains($0) }
-        let displayed = (editor.order ?? pages).filter { editor.proposedTabs == nil || editor.page != $0 }
+        let pages = layout.wrappedValue.gridPages
+        let displayed = editor.displayedPages(pages)
         return ScrollView {
             let column = GridItem(.adaptive(minimum: self.tileWidth), spacing: 12, alignment: .top)
             LazyVGrid(columns: [column], spacing: 28) {
                 ForEach(displayed) { destination in
                     self.pageTile(destination, layout: layout, editor: editor)
                         .opacity(editor.page == destination ? 0 : 1)
+                        .accessibilityHidden(editor.page == destination)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                             editor.frames[destination] = $0
                         }
@@ -1005,6 +997,9 @@ struct RootSidebarPagesEditor: View {
             .animation(self.reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: displayed)
         }
         .scrollDisabled(self.holdingTile)
+        .simultaneousGesture(TapGesture().onEnded {
+            if editor.editing { editor.endEditing() }
+        })
         .simultaneousGesture(
             LongPressGesture(minimumDuration: editing ? 0.1 : 0.28)
                 .sequenced(before: DragGesture(minimumDistance: editing ? 4 : 12, coordinateSpace: .global))
@@ -1016,15 +1011,15 @@ struct RootSidebarPagesEditor: View {
                     editor.move(drag, pages: pages, layout: layout.wrappedValue, rtl: self.direction == .rightToLeft)
                 }
                 .onEnded { _ in
-                    editor.finish(
-                        layout: layout, savedOrder: self.$moreOrder, allPages: order, reduceMotion: self.reduceMotion)
+                    editor.finish(layout: layout, reduceMotion: self.reduceMotion)
                 })
         .onChange(of: self.holdingTile) { _, holding in
             if !holding, !editor.settling { editor.cancel() }
         }
+        .onAppear { editor.gridVisible = true }
         .onDisappear {
-            editor.cancel()
-            editor.editing = false
+            editor.gridVisible = false
+            editor.endEditing()
         }
         .sensoryFeedback(.selection, trigger: displayed) { _, _ in self.holdingTile }
         .background(OpenClawBrand.canvas)
@@ -1032,11 +1027,8 @@ struct RootSidebarPagesEditor: View {
         .toolbar {
             if editing {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        editor.cancel()
-                        editor.editing = false
-                    }
-                    .tint(Color(uiColor: OpenClawBrand.uiInfo))
+                    Button("Done") { editor.endEditing() }
+                        .tint(Color(uiColor: OpenClawBrand.uiInfo))
                 }
             } else {
                 if let headerSidebarAction {
@@ -1068,7 +1060,9 @@ struct RootSidebarPagesEditor: View {
         let pinned = self.pinnedPages.contains(destination)
         let action = pinned ? String(localized: "Unpin") : String(localized: "Pin")
         let tile = Button {
-            if !editor.editing { self.onSelect(destination) }
+            guard editor.page == nil else { return }
+            editor.endEditing()
+            self.onSelect(destination)
         } label: {
             VStack(spacing: 10) {
                 Image(systemName: destination.phoneTabIcon)

@@ -277,10 +277,12 @@ struct ChatSessionRoutingRestoreTests {
             #expect(chat.attachments.map(\.data) == files.map { Data($0.utf8) })
             #expect(chat.replyTarget == excerpt)
         }
+        let presentationID = owner.presentationID
         try #require(draft.startNewChatDraft(agentID: "reviewer"))
         checkComposer(draft)
         owner.sync(appModel: app)
         let chat = try #require(owner.viewModel)
+        #expect(owner.presentationID == presentationID)
         #expect(owner.presentationAgentID == "reviewer")
         #expect(chat.activeAgentId == "reviewer")
         #expect(chat.isNewChatDraft)

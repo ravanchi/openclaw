@@ -626,46 +626,60 @@ struct ChatProTab: View {
     @ViewBuilder
     private func newChatIdentity(viewModel: OpenClawChatViewModel) -> some View {
         let agents = self.appModel.displayAgents
-        let selectedAgent = agents.first { $0.id == self.currentAgentID }
-        VStack(spacing: 10) {
-            self.headerIdentityBadge(size: 80)
-                .allowsHitTesting(false)
-            if agents.count > 1 {
-                Menu {
-                    Picker(selection: Binding(
-                        get: { self.currentAgentID },
-                        set: { agentID in
-                            guard agentID != self.currentAgentID else { return }
-                            viewModel.startNewChatDraft(agentID: agentID)
-                        })) {
-                            ForEach(agents, id: \.id) { agent in
-                                AgentMenuLabel(agent: agent)
-                                    .font(OpenClawType.body)
-                                    .tag(agent.id)
-                            }
-                        } label: {
-                            Text("Agent").font(OpenClawType.body)
-                        }
-                        .pickerStyle(.inline)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(verbatim: selectedAgent.map(AgentIdentityPresentation.displayName(for:))
-                            ?? self.agentDisplayName)
-                            .font(OpenClawType.title3SemiBold)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(.primary)
-                    .frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("chat-draft-agent-picker")
-            } else {
-                Text(verbatim: self.agentDisplayName)
-                    .font(OpenClawType.title3SemiBold)
-                    .allowsHitTesting(false)
+        let selected = agents.first { $0.id == self.currentAgentID }
+        let name = selected.map(AgentIdentityPresentation.displayName(for:)) ?? self.agentDisplayName
+        let canSwitch = viewModel.canCarryNewChatDraft && !viewModel.isSubmittingDraft
+        if UIDevice.current.userInterfaceIdiom == .phone, agents.count > 1, let selected {
+            DraftAgentCarousel(agents: agents, selectedID: selected.id, canSwitch: canSwitch) {
+                self.draftAgentPicker(agents, title: String(format: String(localized: "Hi, I’m %@"), name))
+                    .accessibilityLabel(Text(verbatim: name))
+                    .disabled(!canSwitch)
             }
+        } else {
+            VStack(spacing: 10) {
+                self.headerIdentityBadge(size: 80)
+                    .allowsHitTesting(false)
+                if agents.count > 1 {
+                    self.draftAgentPicker(agents, title: name)
+                        .disabled(!canSwitch)
+                } else {
+                    Text(verbatim: name)
+                        .font(OpenClawType.title3SemiBold)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, OpenClawProMetric.pagePadding)
         }
-        .padding(.horizontal, OpenClawProMetric.pagePadding)
+    }
+
+    private func draftAgentPicker(_ agents: [AgentSummary], title: String) -> some View {
+        Menu {
+            Picker(selection: Binding(
+                get: { self.currentAgentID },
+                set: { self.appModel.switchDraftAgent(to: $0) }))
+            {
+                ForEach(agents, id: \.id) { agent in
+                    AgentMenuLabel(agent: agent)
+                        .font(OpenClawType.body)
+                        .tag(agent.id)
+                }
+            } label: {
+                Text("Agent").font(OpenClawType.body)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: title)
+                    .font(OpenClawType.title3SemiBold)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(.primary)
+            .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("chat-draft-agent-picker")
     }
 
     private var mainChatIdentity: some View {
